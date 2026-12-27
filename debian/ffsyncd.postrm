@@ -8,6 +8,10 @@ if [ "$1" = purge ]; then
     fi
 fi
 
+if [ "$1" = purge ] && [ ! -d /run/systemd/system ]; then
+    update-rc.d ffsyncd remove >/dev/null 2>&1 || true
+fi
+
 #DEBHELPER#
 
 exit 0

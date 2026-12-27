@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ -z "${DPKG_ROOT:-}" ] && [ ! -d /run/systemd/system ] && [ -x /etc/init.d/ffsyncd ]; then
+    invoke-rc.d ffsyncd stop >/dev/null || true
+fi
+
+#DEBHELPER#
+
+exit 0
