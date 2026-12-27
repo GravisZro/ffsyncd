@@ -13,6 +13,7 @@ built-in token server for HAWK credentials, and then syncs normally.
 
 ```
 CMakeLists.txt
+CLIENT_CONFIG.md        client configuration guide
 SERVER_CONFIG.md        web server configuration guide
 ffsyncd.conf.example   sample daemon configuration
 src/                   implementation, headers and entry point
@@ -100,6 +101,9 @@ test_fxa    test_handlers
 
 ## Firefox configuration
 
+See [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md) for Firefox Desktop and command-line
+client setup.
+
 Point Firefox at the public root URL:
 
 ```
@@ -137,9 +141,9 @@ endpoints.
 
 ## Mozilla application-services client
 
-`Testing/mozilla-sync-cli` is a command-line client built on Mozilla's
-`fxa-client` and `sync15` crates. It runs the real OAuth/PKCE flow, decrypts
-the scoped-keys JWE, registers a device, exchanges the access token for HAWK
+See [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md) for client setup. The test client in
+`Testing/mozilla-sync-cli` runs the real OAuth/PKCE flow, decrypts the
+scoped-keys JWE, registers a device, exchanges the access token for HAWK
 credentials, and encrypts/decrypts records with `sync15::KeyBundle`.
 
 ```bash

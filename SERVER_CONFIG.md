@@ -5,12 +5,14 @@ web server terminates TLS, accepts HTTP requests, and forwards them over the
 Unix socket configured by `fastcgi_socket` (default
 `/run/ffsyncd/ffsyncd.sock`).
 
+Client-side setup is documented separately in
+[`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
+
 ## Contents
 
 - [Common requirements](#common-requirements)
 - [Nginx](#nginx)
 - [Lighttpd](#lighttpd)
-- [Firefox client configuration](#firefox-client-configuration)
 - [Troubleshooting](#troubleshooting)
 
 ## Common requirements
@@ -58,8 +60,8 @@ Unix socket configured by `fastcgi_socket` (default
    `max_request_bytes` (2.5 MiB by default). Increase it if you raise that
    setting.
 
-7. Use HTTPS for anything except local testing. Firefox rejects plain HTTP
-   unless `identity.fxaccounts.allowHttp` is explicitly enabled.
+7. Use HTTPS for anything except local testing. Client-side HTTP opt-ins are
+   described in [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
 
 ## Nginx
 
@@ -174,23 +176,6 @@ sudo systemctl reload lighttpd
 If lighttpd rejects larger uploads, raise its request-body limit to at least
 `ffsyncd`'s `max_request_bytes`.
 
-## Firefox client configuration
-
-Point Firefox at the public origin:
-
-```text
-identity.fxaccounts.autoconfig.uri = https://sync.example.com
-```
-
-For a local HTTP test only:
-
-```text
-identity.fxaccounts.autoconfig.uri = http://127.0.0.1:8080
-identity.fxaccounts.allowHttp = true
-```
-
-`fxa_base_url` in `/etc/ffsyncd.conf` must match this origin exactly.
-
 ## Troubleshooting
 
 - **nginx returns 502/503**: the socket path is wrong, `ffsyncd` is not
@@ -198,9 +183,8 @@ identity.fxaccounts.allowHttp = true
 - **Storage returns 401**: the web server dropped the `Host` or
   `Authorization` header, or the HAWK token expired. Verify the forwarded
   headers and the system clock.
-- **Firefox cannot sign in**: `fxa_base_url` does not match the browser URL,
-  the site is plain HTTP without `identity.fxaccounts.allowHttp`, or the TLS
-  certificate is not trusted.
+- **Clients cannot sign in**: `fxa_base_url` does not match the public URL, or
+  the TLS certificate is not trusted. See [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
 - **413 Request Entity Too Large**: raise the web server's body limit to at
   least `ffsyncd`'s `max_request_bytes`.
 - **PAM authentication fails**: the service account must be able to read
