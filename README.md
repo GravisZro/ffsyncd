@@ -97,7 +97,7 @@ Test binaries:
 ```
 test_codec  test_crypto  test_jwe  test_sync_timestamp  test_settings
 test_http   test_fastcgi  test_auth  test_hawk  test_sqlite_storage_db
-test_fxa    test_handlers
+test_fxa    test_handlers  test_cli  test_login_throttle
 ```
 
 ## Firefox configuration
