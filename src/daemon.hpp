@@ -15,4 +15,4 @@ namespace ffsync {
 // left open.
 [[nodiscard]] std::expected<void, std::string> daemonize();
 
-}  // namespace ffsync
+} // namespace ffsync

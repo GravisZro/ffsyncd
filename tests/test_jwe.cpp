@@ -8,63 +8,63 @@
 using namespace ffsync;
 
 SYNC_TEST(jwe, roundtrip) {
-    auto keypair = jwe::generate_keypair();
-    CHECK(keypair.has_value());
+  auto keypair = jwe::generate_keypair();
+  CHECK(keypair.has_value());
 
-    const std::string plaintext = R"({"scope":{"k":"abc","kid":"1-x"}})";
-    auto compact = jwe::encrypt(keypair->public_jwk, plaintext);
-    CHECK(compact.has_value());
+  const std::string plaintext = R"({"scope":{"k":"abc","kid":"1-x"}})";
+  auto compact = jwe::encrypt(keypair->public_jwk, plaintext);
+  CHECK(compact.has_value());
 
-    auto decrypted = jwe::decrypt(*compact, keypair->private_jwk);
-    CHECK(decrypted.has_value());
-    CHECK_EQ(*decrypted, plaintext);
+  auto decrypted = jwe::decrypt(*compact, keypair->private_jwk);
+  CHECK(decrypted.has_value());
+  CHECK_EQ(*decrypted, plaintext);
 }
 
 SYNC_TEST(jwe, compact_serialization_is_unpadded_base64url) {
-    auto keypair = jwe::generate_keypair();
-    CHECK(keypair.has_value());
-    CHECK_EQ(keypair->public_jwk.find('='), std::string::npos);
-    CHECK_EQ(keypair->private_jwk.find('='), std::string::npos);
+  auto keypair = jwe::generate_keypair();
+  CHECK(keypair.has_value());
+  CHECK_EQ(keypair->public_jwk.find('='), std::string::npos);
+  CHECK_EQ(keypair->private_jwk.find('='), std::string::npos);
 
-    auto compact = jwe::encrypt(keypair->public_jwk, "secret");
-    CHECK(compact.has_value());
-    // Mozilla's jwcrypto decodes JWE segments with URL_SAFE_NO_PAD, which
-    // rejects trailing '=' padding.
-    CHECK_EQ(compact->find('='), std::string::npos);
-    CHECK_EQ(compact->find('+'), std::string::npos);
-    CHECK_EQ(compact->find('/'), std::string::npos);
+  auto compact = jwe::encrypt(keypair->public_jwk, "secret");
+  CHECK(compact.has_value());
+  // Mozilla's jwcrypto decodes JWE segments with URL_SAFE_NO_PAD, which
+  // rejects trailing '=' padding.
+  CHECK_EQ(compact->find('='), std::string::npos);
+  CHECK_EQ(compact->find('+'), std::string::npos);
+  CHECK_EQ(compact->find('/'), std::string::npos);
 }
 
 SYNC_TEST(jwe, tampering_is_rejected) {
-    auto keypair = jwe::generate_keypair();
-    CHECK(keypair.has_value());
-    auto compact = jwe::encrypt(keypair->public_jwk, "secret");
-    CHECK(compact.has_value());
+  auto keypair = jwe::generate_keypair();
+  CHECK(keypair.has_value());
+  auto compact = jwe::encrypt(keypair->public_jwk, "secret");
+  CHECK(compact.has_value());
 
-    std::string tampered = *compact;
-    // Flip a character in the authentication tag. The first character of the
-    // last segment always changes the decoded bytes; flipping the final
-    // base64 character can leave the decoded bytes unchanged because of
-    // unused padding bits.
-    const auto tag_start = tampered.rfind('.');
-    CHECK(tag_start != std::string::npos);
-    char& first_tag_char = tampered[tag_start + 1];
-    first_tag_char = first_tag_char == 'A' ? 'B' : 'A';
-    CHECK(!jwe::decrypt(tampered, keypair->private_jwk).has_value());
+  std::string tampered = *compact;
+  // Flip a character in the authentication tag. The first character of the
+  // last segment always changes the decoded bytes; flipping the final
+  // base64 character can leave the decoded bytes unchanged because of
+  // unused padding bits.
+  const auto tag_start = tampered.rfind('.');
+  CHECK(tag_start != std::string::npos);
+  char &first_tag_char = tampered[tag_start + 1];
+  first_tag_char = first_tag_char == 'A' ? 'B' : 'A';
+  CHECK(!jwe::decrypt(tampered, keypair->private_jwk).has_value());
 }
 
 SYNC_TEST(jwe, wrong_key_is_rejected) {
-    auto keypair = jwe::generate_keypair();
-    auto other = jwe::generate_keypair();
-    CHECK(keypair.has_value());
-    CHECK(other.has_value());
+  auto keypair = jwe::generate_keypair();
+  auto other = jwe::generate_keypair();
+  CHECK(keypair.has_value());
+  CHECK(other.has_value());
 
-    auto compact = jwe::encrypt(keypair->public_jwk, "secret");
-    CHECK(compact.has_value());
-    CHECK(!jwe::decrypt(*compact, other->private_jwk).has_value());
+  auto compact = jwe::encrypt(keypair->public_jwk, "secret");
+  CHECK(compact.has_value());
+  CHECK(!jwe::decrypt(*compact, other->private_jwk).has_value());
 }
 
 SYNC_TEST(jwe, malformed_input_is_rejected) {
-    CHECK(!jwe::encrypt("not a jwk", "x").has_value());
-    CHECK(!jwe::decrypt("a.b.c", "{}").has_value());
+  CHECK(!jwe::encrypt("not a jwk", "x").has_value());
+  CHECK(!jwe::decrypt("a.b.c", "{}").has_value());
 }

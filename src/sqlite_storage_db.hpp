@@ -17,20 +17,20 @@
 namespace ffsync {
 
 class SqliteStorageDb final : public StorageDb {
-  public:
-    explicit SqliteStorageDb(std::string path, QuotaConfig quota = {});
-    ~SqliteStorageDb() override;
+public:
+  explicit SqliteStorageDb(std::string path, QuotaConfig quota = {});
+  ~SqliteStorageDb() override;
 
-    SqliteStorageDb(const SqliteStorageDb&) = delete;
-    SqliteStorageDb& operator=(const SqliteStorageDb&) = delete;
+  SqliteStorageDb(const SqliteStorageDb &) = delete;
+  SqliteStorageDb &operator=(const SqliteStorageDb &) = delete;
 
-    std::expected<void, DbError> initialize() override;
-    [[nodiscard]] std::unique_ptr<DbSession> open_session() override;
-    [[nodiscard]] bool healthy() override;
+  std::expected<void, DbError> initialize() override;
+  [[nodiscard]] std::unique_ptr<DbSession> open_session() override;
+  [[nodiscard]] bool healthy() override;
 
-  private:
-    std::string path_;
-    QuotaConfig quota_;
+private:
+  std::string m_path;
+  QuotaConfig m_quota;
 };
 
-}  // namespace ffsync
+} // namespace ffsync

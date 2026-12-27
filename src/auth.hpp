@@ -24,70 +24,66 @@
 namespace ffsync {
 
 struct UserIdentity {
-    std::string username;
-    std::uint64_t uid = 0;
+  std::string username;
+  std::uint64_t uid = 0;
 };
 
 class BasicCredentials {
-  public:
-    BasicCredentials() = default;
-    BasicCredentials(std::string username, std::string password);
-    BasicCredentials(BasicCredentials&& other) noexcept;
-    BasicCredentials& operator=(BasicCredentials&& other) noexcept;
-    BasicCredentials(const BasicCredentials&) = delete;
-    BasicCredentials& operator=(const BasicCredentials&) = delete;
-    ~BasicCredentials();
+public:
+  BasicCredentials() = default;
+  BasicCredentials(std::string username, std::string password);
+  BasicCredentials(BasicCredentials &&other) noexcept;
+  BasicCredentials &operator=(BasicCredentials &&other) noexcept;
+  BasicCredentials(const BasicCredentials &) = delete;
+  BasicCredentials &operator=(const BasicCredentials &) = delete;
+  ~BasicCredentials();
 
-    [[nodiscard]] const std::string& username() const { return username_; }
-    [[nodiscard]] const std::string& password() const { return password_; }
+  [[nodiscard]] const std::string &username() const { return m_username; }
+  [[nodiscard]] const std::string &password() const { return m_password; }
 
-  private:
-    void wipe() noexcept;
+private:
+  void wipe() noexcept;
 
-    std::string username_;
-    std::string password_;
+  std::string m_username;
+  std::string m_password;
 };
 
 // Parse an `Authorization` header value. Returns std::nullopt when the scheme
 // is not Basic or the payload is not a well-formed `user:password` pair.
-[[nodiscard]] std::optional<BasicCredentials> parse_basic_authorization(
-    std::string_view header);
+[[nodiscard]] std::optional<BasicCredentials> parse_basic_authorization(std::string_view header);
 
 class Authenticator {
-  public:
-    virtual ~Authenticator() = default;
-    virtual std::expected<UserIdentity, ApiError> authenticate(
-        std::string_view username, std::string_view password) = 0;
+public:
+  virtual ~Authenticator() = default;
+  virtual std::expected<UserIdentity, ApiError> authenticate(std::string_view username, std::string_view password) = 0;
 };
 
 // Verifies the password through PAM and resolves the Linux uid with
 // getpwnam_r().
 class PamAuthenticator final : public Authenticator {
-  public:
-    explicit PamAuthenticator(std::string service);
+public:
+  explicit PamAuthenticator(std::string service);
 
-    std::expected<UserIdentity, ApiError> authenticate(
-        std::string_view username, std::string_view password) override;
+  std::expected<UserIdentity, ApiError> authenticate(std::string_view username, std::string_view password) override;
 
-  private:
-    std::string service_;
+private:
+  std::string m_service;
 };
 
 // Fixed-credential authenticator for unit tests and local development.
 class StaticAuthenticator final : public Authenticator {
-  public:
-    struct Entry {
-        std::string password;
-        std::uint64_t uid = 0;
-    };
+public:
+  struct Entry {
+    std::string password;
+    std::uint64_t uid = 0;
+  };
 
-    explicit StaticAuthenticator(std::map<std::string, Entry, std::less<>> users);
+  explicit StaticAuthenticator(std::map<std::string, Entry, std::less<>> users);
 
-    std::expected<UserIdentity, ApiError> authenticate(
-        std::string_view username, std::string_view password) override;
+  std::expected<UserIdentity, ApiError> authenticate(std::string_view username, std::string_view password) override;
 
-  private:
-    std::map<std::string, Entry, std::less<>> users_;
+private:
+  std::map<std::string, Entry, std::less<>> m_users;
 };
 
-}  // namespace ffsync
+} // namespace ffsync

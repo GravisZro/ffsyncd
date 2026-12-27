@@ -38,4 +38,4 @@ using Bytes = std::vector<std::byte>;
 // Accepts upper- or lower-case hexadecimal. Requires an even number of digits.
 [[nodiscard]] std::optional<Bytes> hex_decode(std::string_view text);
 
-}  // namespace ffsync::codec
+} // namespace ffsync::codec
