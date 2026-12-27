@@ -17,6 +17,7 @@
 
 #include "codec.hpp"
 #include "hawk.hpp"
+#include "login_throttle.hpp"
 
 namespace ffsync {
 
@@ -88,6 +89,9 @@ static http::Response error_response(const ApiError &error) {
   auto response = http::Response::json(error.status(), error.to_json());
   if (error.is_conflict()) {
     response.set_header("Retry-After", "10");
+  }
+  if (error.retry_after_seconds() > 0) {
+    response.set_header("Retry-After", std::to_string(error.retry_after_seconds()));
   }
   if (error.kind() == ApiErrorKind::Auth) {
     response.set_header("WWW-Authenticate", "Basic realm=\"ffsync\", charset=\"UTF-8\"");
@@ -461,9 +465,10 @@ static bool valid_batch_id(std::string_view id) {
 }
 
 Application::Application(Settings settings, std::shared_ptr<StorageDb> storage,
-                         std::shared_ptr<Authenticator> authenticator, std::shared_ptr<FxaService> fxa)
+                         std::shared_ptr<Authenticator> authenticator, std::shared_ptr<FxaService> fxa,
+                         std::shared_ptr<LoginThrottle> login_throttle)
     : m_settings(std::move(settings)), m_storage(std::move(storage)), m_authenticator(std::move(authenticator)),
-      m_fxa(std::move(fxa)) {}
+      m_fxa(std::move(fxa)), m_login_throttle(std::move(login_throttle)) {}
 
 Application::~Application() = default;
 
@@ -571,7 +576,28 @@ std::expected<UserIdentity, ApiError> Application::authenticate(const http::Requ
   if (m_authenticator == nullptr) {
     return std::unexpected(ApiError::internal("No authenticator configured"));
   }
-  return m_authenticator->authenticate(credentials->username(), credentials->password());
+
+  const std::string_view client_ip =
+      request.remote_addr.empty() ? std::string_view("unknown") : std::string_view(request.remote_addr);
+  if (m_login_throttle != nullptr) {
+    const auto decision = m_login_throttle->check(client_ip, std::chrono::steady_clock::now());
+    if (!decision.allowed) {
+      return std::unexpected(ApiError::too_many_requests("Too many failed login attempts",
+                                                         static_cast<int>(decision.retry_after.count())));
+    }
+  }
+
+  auto identity = m_authenticator->authenticate(credentials->username(), credentials->password());
+  if (!identity.has_value()) {
+    if (m_login_throttle != nullptr) {
+      m_login_throttle->record_failure(client_ip, std::chrono::steady_clock::now());
+    }
+    return identity;
+  }
+  if (m_login_throttle != nullptr) {
+    m_login_throttle->record_success(client_ip);
+  }
+  return identity;
 }
 
 bool Application::path_identifies_user(std::string_view segment, const UserIdentity &identity) {

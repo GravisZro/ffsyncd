@@ -286,6 +286,9 @@ timeout are enabled; schemas are created at startup.
   plain HTTP (except with `identity.fxaccounts.allowHttp=true` for local tests).
 - Passwords are wiped from decoded buffers and credential objects; they are
   never logged.
+- Failed password authentication is throttled per client IP. After three
+  failures, the IP enters an exponential cooldown starting at 30 seconds and
+  capped at one hour. A successful login clears the cooldown.
 - OAuth codes are single-use and expire after ten minutes; PKCE S256 is
   enforced. Access tokens are stored as SHA-256 hashes.
 - Scoped keys are generated per account and delivered only as JWE encrypted to

@@ -131,6 +131,9 @@ FFSYNC_PLAIN_LOGIN=1 "$CLIENT" get mycol rec1 --raw --data-only \
   account, verify `identity.fxaccounts.autoconfig.uri`, and restart Firefox.
 - **CLI login returns 401**: verify the Linux username/password and that the
   server's PAM service (`pam_service`) is configured.
+- **Login returns 429**: the client IP is in a cooldown after repeated failed
+  logins. Wait for the `Retry-After` interval, or authenticate successfully
+  from another IP.
 - **CLI storage requests return 401**: check the client and server clocks, the
   HAWK token lifetime, and that the web server forwards `Host` and
   `Authorization`.

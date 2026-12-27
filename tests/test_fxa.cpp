@@ -15,6 +15,7 @@
 #include "fxa.hpp"
 #include "hawk.hpp"
 #include "jwe.hpp"
+#include "login_throttle.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;
@@ -33,6 +34,7 @@ static http::Request request(http::Method method, std::string path, std::string 
   result.path = std::move(path);
   result.query = std::move(query);
   result.body = std::move(body);
+  result.remote_addr = "127.0.0.1";
   result.headers.emplace_back("host", "sync.example.com");
   if (!result.body.empty()) {
     result.headers.emplace_back("content-type", "application/json");
@@ -44,6 +46,7 @@ struct Fixture {
   std::string path = unique_path("fxa-test");
   Settings settings;
   std::shared_ptr<Authenticator> authenticator;
+  std::shared_ptr<LoginThrottle> throttle;
   std::unique_ptr<FxaService> service;
 
   Fixture() {
@@ -60,7 +63,8 @@ struct Fixture {
         std::make_shared<StaticAuthenticator>(std::map<std::string, StaticAuthenticator::Entry, std::less<>>{
             {"alice", {.password = "hunter2", .uid = 1000}},
         });
-    service = std::make_unique<FxaService>(settings, authenticator);
+    throttle = std::make_shared<LoginThrottle>();
+    service = std::make_unique<FxaService>(settings, authenticator, throttle);
     CHECK(service->initialize().has_value());
   }
 
@@ -233,6 +237,35 @@ SYNC_TEST(fxa, bad_password_is_rejected) {
                                        {"fxa", "login"});
   CHECK(login.has_value());
   CHECK_EQ(login->status, 401);
+}
+
+static std::string login(Fixture &fixture, std::string_view verifier, std::string_view password);
+
+SYNC_TEST(fxa, failed_logins_are_rate_limited) {
+  Fixture fixture;
+  const auto attempt = [&fixture](std::string_view password) {
+    return fixture.service->handle(request(http::Method::Post, "/fxa/login", form_body("challenge", "", password)),
+                                   {"fxa", "login"});
+  };
+
+  CHECK_EQ(attempt("wrong")->status, 401);
+
+  // A successful login clears the failure count for this IP.
+  login(fixture, "verifier", "hunter2");
+
+  for (int i = 0; i < 3; ++i) {
+    CHECK_EQ(attempt("wrong")->status, 401);
+  }
+
+  auto blocked = attempt("wrong");
+  CHECK(blocked.has_value());
+  CHECK_EQ(blocked->status, 429);
+  CHECK(blocked->has_header("retry-after"));
+
+  // Even correct credentials are rejected while the cooldown is active.
+  auto blocked_good = attempt("hunter2");
+  CHECK(blocked_good.has_value());
+  CHECK_EQ(blocked_good->status, 429);
 }
 
 static std::string session_id(const std::string &session_token) {

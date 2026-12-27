@@ -30,6 +30,8 @@ struct Request {
   std::string path;
   // Raw query component, without the leading '?'.
   std::string query;
+  // Client address as reported by the FastCGI REMOTE_ADDR parameter.
+  std::string remote_addr;
   std::vector<std::pair<std::string, std::string>> headers;
   std::string body;
 

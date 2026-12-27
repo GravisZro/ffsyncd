@@ -23,6 +23,7 @@
 #include "crypto.hpp"
 #include "hawk.hpp"
 #include "jwe.hpp"
+#include "login_throttle.hpp"
 
 namespace ffsync {
 
@@ -196,6 +197,19 @@ static http::Response fxa_error(int status, int errno_value, std::string message
 
 static http::Response unauthorized() { return fxa_error(401, 110, "Unauthorized"); }
 
+static http::Response login_rate_limited(std::chrono::seconds retry_after) {
+  auto response = http::Response::json(429, nlohmann::json{{"code", 429},
+                                                           {"errno", 114},
+                                                           {"error", "Too Many Requests"},
+                                                           {"message", "Too many failed login attempts"}});
+  response.set_header("Retry-After", std::to_string(retry_after.count()));
+  return response;
+}
+
+static std::string_view client_ip(const http::Request &request) {
+  return request.remote_addr.empty() ? std::string_view("unknown") : std::string_view(request.remote_addr);
+}
+
 static bool is_valid_email_local(std::string_view username) {
   return !username.empty() && std::all_of(username.begin(), username.end(), [](unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
@@ -325,8 +339,10 @@ document.getElementById("form").addEventListener("submit", async (event) => {
 });
 </script></body></html>)HTML";
 
-FxaService::FxaService(Settings settings, std::shared_ptr<Authenticator> authenticator)
-    : m_settings(std::move(settings)), m_authenticator(std::move(authenticator)), m_path(m_settings.fxa_database_url) {}
+FxaService::FxaService(Settings settings, std::shared_ptr<Authenticator> authenticator,
+                       std::shared_ptr<LoginThrottle> login_throttle)
+    : m_settings(std::move(settings)), m_authenticator(std::move(authenticator)),
+      m_login_throttle(std::move(login_throttle)), m_path(m_settings.fxa_database_url) {}
 
 FxaService::~FxaService() = default;
 
@@ -688,10 +704,23 @@ std::optional<http::Response> FxaService::handle_login(const http::Request &requ
   if (request.method != http::Method::Post) {
     return http::Response::text(405, "Method Not Allowed");
   }
+
+  const auto login_time = std::chrono::steady_clock::now();
+  const auto ip = client_ip(request);
+  if (m_login_throttle != nullptr) {
+    const auto decision = m_login_throttle->check(ip, login_time);
+    if (!decision.allowed) {
+      return login_rate_limited(decision.retry_after);
+    }
+  }
+
   const auto fields = parse_form(request.body);
   const std::string username(field(fields, "username"));
   const std::string password(field(fields, "password"));
   if (!is_valid_email_local(username) || password.empty()) {
+    if (m_login_throttle != nullptr) {
+      m_login_throttle->record_failure(ip, login_time);
+    }
     return unauthorized();
   }
   if (m_authenticator == nullptr) {
@@ -699,7 +728,13 @@ std::optional<http::Response> FxaService::handle_login(const http::Request &requ
   }
   auto identity = m_authenticator->authenticate(username, password);
   if (!identity.has_value()) {
+    if (m_login_throttle != nullptr) {
+      m_login_throttle->record_failure(ip, login_time);
+    }
     return unauthorized();
+  }
+  if (m_login_throttle != nullptr) {
+    m_login_throttle->record_success(ip);
   }
 
   auto account = account_for(identity->username, identity->uid);
@@ -734,18 +769,40 @@ std::optional<http::Response> FxaService::handle_cli_login(const http::Request &
   if (request.method != http::Method::Post) {
     return http::Response::text(405, "Method Not Allowed");
   }
+
+  const auto login_time = std::chrono::steady_clock::now();
+  const auto ip = client_ip(request);
+  if (m_login_throttle != nullptr) {
+    const auto decision = m_login_throttle->check(ip, login_time);
+    if (!decision.allowed) {
+      return login_rate_limited(decision.retry_after);
+    }
+  }
+
   const auto body = nlohmann::json::parse(request.body, nullptr, false);
   if (body.is_discarded() || !body.is_object()) {
     return fxa_error(400, 107, "Invalid JSON body");
   }
   const std::string username = body.value("username", "");
   const std::string password = body.value("password", "");
-  if (!is_valid_email_local(username) || password.empty() || m_authenticator == nullptr) {
+  if (!is_valid_email_local(username) || password.empty()) {
+    if (m_login_throttle != nullptr) {
+      m_login_throttle->record_failure(ip, login_time);
+    }
     return unauthorized();
+  }
+  if (m_authenticator == nullptr) {
+    return fxa_error(500, 999, "No authenticator configured");
   }
   auto identity = m_authenticator->authenticate(username, password);
   if (!identity.has_value()) {
+    if (m_login_throttle != nullptr) {
+      m_login_throttle->record_failure(ip, login_time);
+    }
     return unauthorized();
+  }
+  if (m_login_throttle != nullptr) {
+    m_login_throttle->record_success(ip);
   }
   auto account = account_for(identity->username, identity->uid);
   if (!account.has_value()) {

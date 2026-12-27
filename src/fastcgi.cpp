@@ -221,6 +221,7 @@ http::Request to_http_request(const CgiRequest &request) {
 
   http::Request result;
   result.body = request.body;
+  result.remote_addr = get("REMOTE_ADDR").value_or("");
 
   const std::string method = get("REQUEST_METHOD").value_or("GET");
   result.method_text = method;

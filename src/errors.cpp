@@ -52,11 +52,16 @@ std::string DbError::to_string() const {
   return m_message;
 }
 
-ApiError::ApiError(ApiErrorKind kind, int status, WeaveCode weave_code, std::string message)
-    : m_kind(kind), m_status(status), m_weave_code(weave_code), m_message(std::move(message)) {}
+ApiError::ApiError(ApiErrorKind kind, int status, WeaveCode weave_code, std::string message, int retry_after_seconds)
+    : m_kind(kind), m_status(status), m_weave_code(weave_code), m_message(std::move(message)),
+      m_retry_after_seconds(retry_after_seconds) {}
 
 ApiError ApiError::unauthorized(std::string message) {
   return ApiError(ApiErrorKind::Auth, 401, WeaveCode::Unknown, std::move(message));
+}
+
+ApiError ApiError::too_many_requests(std::string message, int retry_after_seconds) {
+  return ApiError(ApiErrorKind::RateLimit, 429, WeaveCode::Unknown, std::move(message), retry_after_seconds);
 }
 
 ApiError ApiError::validation(std::string message) {

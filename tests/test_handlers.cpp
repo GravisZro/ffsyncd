@@ -18,6 +18,7 @@
 #include "fxa.hpp"
 #include "hawk.hpp"
 #include "handlers.hpp"
+#include "login_throttle.hpp"
 #include "sqlite_storage_db.hpp"
 #include "test_harness.hpp"
 
@@ -43,6 +44,7 @@ struct AppFixture {
   Settings settings;
   std::shared_ptr<SqliteStorageDb> storage;
   std::shared_ptr<Authenticator> authenticator;
+  std::shared_ptr<LoginThrottle> throttle;
   std::unique_ptr<Application> app;
 
   AppFixture() {
@@ -57,7 +59,8 @@ struct AppFixture {
             {"alice", {.password = "hunter2", .uid = kAliceUid}},
             {"bob", {.password = "secret", .uid = 1001}},
         });
-    app = std::make_unique<Application>(settings, storage, authenticator, nullptr);
+    throttle = std::make_shared<LoginThrottle>();
+    app = std::make_unique<Application>(settings, storage, authenticator, nullptr, throttle);
   }
 
   ~AppFixture() {
@@ -92,6 +95,7 @@ struct AppFixture {
     request.path = std::move(path);
     request.query = std::move(query);
     request.body = std::move(body);
+    request.remote_addr = "127.0.0.1";
     request.headers.emplace_back("host", "localhost:8000");
     if (authenticate) {
       request.headers.emplace_back("authorization", basic_header(username, password));
@@ -289,6 +293,33 @@ SYNC_TEST(handlers, authentication_failures) {
   // Authenticated as alice (uid 1000), but the path names bob's uid.
   auto mismatch = fixture.app->handle(fixture.request(1001, http::Method::Get, "/1.5/1001/info/collections"));
   CHECK_EQ(mismatch.status, 400);
+}
+
+SYNC_TEST(handlers, basic_auth_is_rate_limited) {
+  AppFixture fixture;
+  const auto attempt = [&fixture]() {
+    return fixture.app->handle(fixture.request(kAliceUid, http::Method::Get, "/1.5/1000/info/collections", {}, {}, {},
+                                               true, "alice", "wrong"));
+  };
+
+  CHECK_EQ(attempt().status, 401);
+
+  // A successful login clears the failure count for this IP.
+  auto good = fixture.app->handle(fixture.request(kAliceUid, http::Method::Get, "/1.5/1000/info/collections", {}, {},
+                                                  {}, true, "alice", "hunter2"));
+  CHECK_EQ(good.status, 200);
+
+  for (int i = 0; i < 3; ++i) {
+    CHECK_EQ(attempt().status, 401);
+  }
+
+  auto blocked = attempt();
+  CHECK_EQ(blocked.status, 429);
+  CHECK(response_header(blocked, "retry-after").has_value());
+
+  auto blocked_good = fixture.app->handle(fixture.request(kAliceUid, http::Method::Get, "/1.5/1000/info/collections",
+                                                          {}, {}, {}, true, "alice", "hunter2"));
+  CHECK_EQ(blocked_good.status, 429);
 }
 
 SYNC_TEST(handlers, precondition_headers) {

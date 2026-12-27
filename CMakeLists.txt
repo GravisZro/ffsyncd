@@ -57,6 +57,8 @@ add_library(ffsync_core STATIC
     src/http.hpp
     src/jwe.cpp
     src/jwe.hpp
+    src/login_throttle.cpp
+    src/login_throttle.hpp
     src/server.cpp
     src/server.hpp
     src/settings.cpp

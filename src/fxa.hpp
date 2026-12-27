@@ -26,9 +26,12 @@
 
 namespace ffsync {
 
+class LoginThrottle;
+
 class FxaService {
 public:
-  FxaService(Settings settings, std::shared_ptr<Authenticator> authenticator);
+  FxaService(Settings settings, std::shared_ptr<Authenticator> authenticator,
+             std::shared_ptr<LoginThrottle> login_throttle = nullptr);
   ~FxaService();
 
   FxaService(const FxaService &) = delete;
@@ -94,6 +97,7 @@ private:
 
   Settings m_settings;
   std::shared_ptr<Authenticator> m_authenticator;
+  std::shared_ptr<LoginThrottle> m_login_throttle;
   std::string m_path;
 };
 

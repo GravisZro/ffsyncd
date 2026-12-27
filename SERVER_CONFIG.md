@@ -53,14 +53,18 @@ Client-side setup is documented separately in
    authentication and OAuth bearer tokens depend on them. Do not enable
    authentication stripping or rewrite the `Authorization` header.
 
-5. Mount the service at `/`. The FxA content page, OAuth endpoints, token
+5. Forward the client address in `REMOTE_ADDR`. Failed password logins are
+   throttled per client IP. If ffsyncd is behind another proxy, configure that
+   proxy to pass the real client address.
+
+6. Mount the service at `/`. The FxA content page, OAuth endpoints, token
    server, and Sync storage paths all share the root URL.
 
-6. Keep the web server's request-body limit at or above `ffsyncd`'s
+7. Keep the web server's request-body limit at or above `ffsyncd`'s
    `max_request_bytes` (2.5 MiB by default). Increase it if you raise that
    setting.
 
-7. Use HTTPS for anything except local testing. Client-side HTTP opt-ins are
+8. Use HTTPS for anything except local testing. Client-side HTTP opt-ins are
    described in [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
 
 ## Nginx
@@ -84,6 +88,7 @@ server {
         fastcgi_param SCRIPT_NAME "";
         fastcgi_param HTTP_HOST $host;
         fastcgi_param HTTP_AUTHORIZATION $http_authorization;
+        fastcgi_param REMOTE_ADDR $remote_addr;
         fastcgi_pass unix:/run/ffsyncd/ffsyncd.sock;
 
         fastcgi_read_timeout 60s;
@@ -103,6 +108,7 @@ server {
         fastcgi_param SCRIPT_NAME "";
         fastcgi_param HTTP_HOST $host;
         fastcgi_param HTTP_AUTHORIZATION $http_authorization;
+        fastcgi_param REMOTE_ADDR $remote_addr;
         fastcgi_pass unix:/run/ffsyncd/ffsyncd.sock;
     }
 }

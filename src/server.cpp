@@ -6,6 +6,7 @@
 
 #include "auth.hpp"
 #include "fxa.hpp"
+#include "login_throttle.hpp"
 #include "sqlite_storage_db.hpp"
 
 namespace ffsync {
@@ -32,13 +33,14 @@ std::expected<void, std::string> SyncServer::initialize() {
   }
 
   auto authenticator = std::make_shared<PamAuthenticator>(m_settings.pam_service);
+  auto login_throttle = std::make_shared<LoginThrottle>();
 
-  auto fxa = std::make_shared<FxaService>(m_settings, authenticator);
+  auto fxa = std::make_shared<FxaService>(m_settings, authenticator, login_throttle);
   if (auto result = fxa->initialize(); !result.has_value()) {
     return std::unexpected("fxa database: " + result.error().to_string());
   }
 
-  m_application = std::make_unique<Application>(m_settings, storage, authenticator, fxa);
+  m_application = std::make_unique<Application>(m_settings, storage, authenticator, fxa, login_throttle);
 
   fastcgi::ServerOptions options;
   options.socket_path = m_settings.fastcgi_socket;

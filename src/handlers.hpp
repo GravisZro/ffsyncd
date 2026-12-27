@@ -25,10 +25,12 @@
 
 namespace ffsync {
 
+class LoginThrottle;
+
 class Application {
 public:
   Application(Settings settings, std::shared_ptr<StorageDb> storage, std::shared_ptr<Authenticator> authenticator,
-              std::shared_ptr<FxaService> fxa);
+              std::shared_ptr<FxaService> fxa, std::shared_ptr<LoginThrottle> login_throttle = nullptr);
   ~Application();
 
   Application(const Application &) = delete;
@@ -88,6 +90,7 @@ private:
   std::shared_ptr<StorageDb> m_storage;
   std::shared_ptr<Authenticator> m_authenticator;
   std::shared_ptr<FxaService> m_fxa;
+  std::shared_ptr<LoginThrottle> m_login_throttle;
 };
 
 } // namespace ffsync

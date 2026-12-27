@@ -66,6 +66,7 @@ private:
 
 enum class ApiErrorKind {
   Auth,
+  RateLimit,
   Validation,
   Db,
   Internal,
@@ -74,9 +75,10 @@ enum class ApiErrorKind {
 
 class ApiError {
 public:
-  ApiError(ApiErrorKind kind, int status, WeaveCode weave_code, std::string message);
+  ApiError(ApiErrorKind kind, int status, WeaveCode weave_code, std::string message, int retry_after_seconds = 0);
 
   [[nodiscard]] static ApiError unauthorized(std::string message);
+  [[nodiscard]] static ApiError too_many_requests(std::string message, int retry_after_seconds);
   [[nodiscard]] static ApiError validation(std::string message);
   [[nodiscard]] static ApiError size_limit_exceeded(std::string message);
   [[nodiscard]] static ApiError over_quota(std::string message);
@@ -88,6 +90,7 @@ public:
   [[nodiscard]] int status() const { return m_status; }
   [[nodiscard]] WeaveCode weave_code() const { return m_weave_code; }
   [[nodiscard]] const std::string &message() const { return m_message; }
+  [[nodiscard]] int retry_after_seconds() const { return m_retry_after_seconds; }
 
   [[nodiscard]] bool is_collection_not_found() const;
   [[nodiscard]] bool is_bso_not_found() const;
@@ -103,6 +106,7 @@ private:
   int m_status;
   WeaveCode m_weave_code;
   std::string m_message;
+  int m_retry_after_seconds = 0;
 };
 
 } // namespace ffsync

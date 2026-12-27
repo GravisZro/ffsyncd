@@ -199,6 +199,7 @@ SYNC_TEST(fastcgi, to_http_request_maps_cgi_parameters) {
   CHECK_EQ(request.method_text, "POST");
   CHECK_EQ(request.path, "/1.5/1/storage/bookmarks");
   CHECK_EQ(request.query, "batch=true");
+  CHECK_EQ(request.remote_addr, "127.0.0.1");
   CHECK_EQ(*request.header("host"), "localhost:8000");
   CHECK_EQ(*request.header("x-foo"), "bar");
   CHECK_EQ(*request.header("content-type"), "application/json");
