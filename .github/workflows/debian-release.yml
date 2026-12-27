@@ -1,0 +1,83 @@
+name: Debian release package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-latest
+    container: debian:12
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Install checkout prerequisites
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verify release tag matches package version
+        if: github.event_name == 'release'
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(sed -n '1s/^ffsyncd (\([^)]*\)).*/\1/p' debian/changelog)"
+          if [ -z "$version" ]; then
+            echo "Could not read package version from debian/changelog" >&2
+            exit 1
+          fi
+          if [ "$tag" != "$version" ]; then
+            echo "Release tag '$tag' does not match package version '$version'" >&2
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          apt-get install -y --no-install-recommends \
+            build-essential \
+            cmake \
+            debhelper \
+            dpkg-dev \
+            fakeroot \
+            libpam0g-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            ninja-build
+
+      - name: Build Debian package
+        run: ./scripts/build-deb.sh "$PWD/dist"
+
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum *.deb > SHA256SUMS
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffsyncd-deb
+          path: |
+            dist/*.deb
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Attach package to GitHub release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: |
+            dist/*.deb
+            dist/SHA256SUMS
+          fail_on_unmatched_files: true

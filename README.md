@@ -53,6 +53,14 @@ Dependencies: C++23 compiler (GCC 12+ verified; newer GCC/Clang
 recommended), CMake 3.25+, SQLite3, OpenSSL (crypto primitives only), PAM
 (`libpam-dev`), pthreads.
 
+Test binaries:
+
+```
+test_codec  test_crypto  test_jwe  test_sync_timestamp  test_settings
+test_http   test_fastcgi  test_auth  test_hawk  test_sqlite_storage_db
+test_fxa    test_handlers  test_cli  test_login_throttle
+```
+
 ## Debian package
 
 Build an installable `.deb` with:
@@ -92,13 +100,15 @@ sudo service ffsyncd stop
 The package build dependencies are `debhelper`, `cmake`, `ninja-build`,
 `libsqlite3-dev`, `libpam0g-dev` and `libssl-dev`.
 
-Test binaries:
+## Releases
 
-```
-test_codec  test_crypto  test_jwe  test_sync_timestamp  test_settings
-test_http   test_fastcgi  test_auth  test_hawk  test_sqlite_storage_db
-test_fxa    test_handlers  test_cli  test_login_throttle
-```
+The `Debian release package` GitHub workflow builds the package on Debian 12,
+uploads it as a workflow artifact, and attaches the `.deb` plus `SHA256SUMS`
+to published GitHub releases. It can also be started manually with
+`workflow_dispatch`.
+
+Release tags must match the version in `debian/changelog`; a leading `v` is
+allowed, so `v0.1.0` matches package version `0.1.0`.
 
 ## Firefox configuration
 
