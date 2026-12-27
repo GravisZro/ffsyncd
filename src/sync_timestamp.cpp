@@ -12,13 +12,12 @@
 #include <limits>
 
 namespace ffsync {
-namespace {
 
-constexpr std::uint64_t kQuantum = 10;
+static constexpr std::uint64_t kQuantum = 10;
 
-std::uint64_t quantise(std::uint64_t milliseconds) { return milliseconds - (milliseconds % kQuantum); }
+static std::uint64_t quantise(std::uint64_t milliseconds) { return milliseconds - (milliseconds % kQuantum); }
 
-std::string format_header(std::uint64_t milliseconds) {
+static std::string format_header(std::uint64_t milliseconds) {
   // Two decimal places of seconds since the epoch, exactly as the reference
   // server renders X-Last-Modified.
   std::array<char, 64> buffer{};
@@ -28,8 +27,6 @@ std::string format_header(std::uint64_t milliseconds) {
   }
   return std::string(buffer.data(), static_cast<std::size_t>(written));
 }
-
-} // namespace
 
 SyncTimestamp SyncTimestamp::from_milliseconds(std::uint64_t milliseconds) {
   return SyncTimestamp(quantise(milliseconds));

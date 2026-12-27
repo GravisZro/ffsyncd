@@ -14,9 +14,8 @@
 #include <utility>
 
 namespace ffsync {
-namespace {
 
-std::expected<std::uint64_t, std::string> parse_unsigned(std::string_view name, std::string_view text) {
+static std::expected<std::uint64_t, std::string> parse_unsigned(std::string_view name, std::string_view text) {
   std::uint64_t value = 0;
   const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
   if (result.ec != std::errc{} || result.ptr != text.data() + text.size()) {
@@ -25,7 +24,7 @@ std::expected<std::uint64_t, std::string> parse_unsigned(std::string_view name, 
   return value;
 }
 
-std::optional<bool> parse_bool(std::string_view text) {
+static std::optional<bool> parse_bool(std::string_view text) {
   if (text == "1" || text == "true" || text == "TRUE" || text == "True") {
     return true;
   }
@@ -35,7 +34,7 @@ std::optional<bool> parse_bool(std::string_view text) {
   return std::nullopt;
 }
 
-std::string trim(std::string_view text) {
+static std::string trim(std::string_view text) {
   std::size_t begin = 0;
   std::size_t end = text.size();
   while (begin < end && std::isspace(static_cast<unsigned char>(text[begin])) != 0) {
@@ -47,7 +46,7 @@ std::string trim(std::string_view text) {
   return std::string(text.substr(begin, end - begin));
 }
 
-std::string unquote(std::string value) {
+static std::string unquote(std::string value) {
   if (value.size() >= 2) {
     const char first = value.front();
     const char last = value.back();
@@ -58,7 +57,7 @@ std::string unquote(std::string value) {
   return value;
 }
 
-std::optional<std::string> apply_config_value(Settings &settings, std::string_view key, std::string_view value) {
+static std::optional<std::string> apply_config_value(Settings &settings, std::string_view key, std::string_view value) {
   if (key == "master_secret") {
     settings.master_secret = value;
     return std::nullopt;
@@ -198,7 +197,7 @@ std::optional<std::string> apply_config_value(Settings &settings, std::string_vi
   return "unknown configuration key: " + std::string(key);
 }
 
-std::optional<std::string> apply_config_file(Settings &settings, std::string_view path) {
+static std::optional<std::string> apply_config_file(Settings &settings, std::string_view path) {
   const std::string filename(path);
   std::ifstream input(filename);
   if (!input) {
@@ -235,7 +234,7 @@ std::optional<std::string> apply_config_file(Settings &settings, std::string_vie
   return std::nullopt;
 }
 
-std::optional<std::string> validate(Settings &settings) {
+static std::optional<std::string> validate(Settings &settings) {
   if (settings.master_secret.empty()) {
     return "master_secret must be set in the configuration file";
   }
@@ -247,8 +246,6 @@ std::optional<std::string> validate(Settings &settings) {
   }
   return std::nullopt;
 }
-
-} // namespace
 
 nlohmann::json ServerLimits::to_json() const {
   return nlohmann::json{

@@ -16,8 +16,6 @@
 
 using namespace ffsync;
 
-namespace {
-
 class ScopedEnv {
 public:
   ScopedEnv(std::string name, std::string value) : name_(std::move(name)) {
@@ -63,8 +61,6 @@ public:
 private:
   std::filesystem::path path_;
 };
-
-} // namespace
 
 SYNC_TEST(settings, defaults_match_protocol_limits) {
   const Settings settings = Settings::defaults();

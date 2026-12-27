@@ -6,16 +6,13 @@
 #include <cctype>
 
 namespace ffsync::http {
-namespace {
 
-std::string to_lower(std::string_view text) {
+static std::string to_lower(std::string_view text) {
   std::string out(text);
   std::transform(out.begin(), out.end(), out.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return out;
 }
-
-} // namespace
 
 std::string_view status_reason(int status) {
   switch (status) {

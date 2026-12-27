@@ -10,15 +10,11 @@
 
 using namespace ffsync;
 
-namespace {
-
 crypto::Bytes hex(std::string_view text) {
   auto decoded = codec::hex_decode(text);
   CHECK(decoded.has_value());
   return *decoded;
 }
-
-} // namespace
 
 SYNC_TEST(crypto, sha256_known_vector) {
   CHECK_EQ(crypto::sha256_hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");

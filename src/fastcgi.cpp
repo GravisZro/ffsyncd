@@ -18,22 +18,21 @@
 #include "errors.hpp"
 
 namespace ffsync::fastcgi {
-namespace {
 
-constexpr std::size_t kMaxRecordContent = 65'535;
-constexpr std::size_t kRecordHeaderSize = 8;
-constexpr std::uint8_t kVersion = 1;
-constexpr std::uint16_t kResponderRole = 1;
-constexpr std::uint8_t kKeepConnectionFlag = 1;
+static constexpr std::size_t kMaxRecordContent = 65'535;
+static constexpr std::size_t kRecordHeaderSize = 8;
+static constexpr std::uint8_t kVersion = 1;
+static constexpr std::uint16_t kResponderRole = 1;
+static constexpr std::uint8_t kKeepConnectionFlag = 1;
 
-std::string to_lower(std::string_view text) {
+static std::string to_lower(std::string_view text) {
   std::string out(text);
   std::transform(out.begin(), out.end(), out.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return out;
 }
 
-struct RecordHeader {
+struct FastcgiRecordHeader {
   std::uint8_t version = 0;
   RecordType type = RecordType::Unknown;
   std::uint16_t request_id = 0;
@@ -41,7 +40,7 @@ struct RecordHeader {
   std::uint8_t padding_length = 0;
 };
 
-bool read_exact(int fd, void *data, std::size_t length) {
+static bool read_exact(int fd, void *data, std::size_t length) {
   auto *position = static_cast<char *>(data);
   std::size_t done = 0;
   while (done < length) {
@@ -60,7 +59,7 @@ bool read_exact(int fd, void *data, std::size_t length) {
   return true;
 }
 
-bool write_all(int fd, std::string_view data) {
+static bool write_all(int fd, std::string_view data) {
   std::size_t written = 0;
   while (written < data.size()) {
     const ssize_t sent = ::send(fd, data.data() + written, data.size() - written, MSG_NOSIGNAL);
@@ -78,12 +77,12 @@ bool write_all(int fd, std::string_view data) {
   return true;
 }
 
-std::optional<RecordHeader> read_record_header(int fd) {
+static std::optional<FastcgiRecordHeader> read_record_header(int fd) {
   std::array<unsigned char, kRecordHeaderSize> raw{};
   if (!read_exact(fd, raw.data(), raw.size())) {
     return std::nullopt;
   }
-  RecordHeader header;
+  FastcgiRecordHeader header;
   header.version = raw[0];
   header.type = static_cast<RecordType>(raw[1]);
   header.request_id = static_cast<std::uint16_t>((static_cast<std::uint16_t>(raw[2]) << 8U) | raw[3]);
@@ -92,7 +91,7 @@ std::optional<RecordHeader> read_record_header(int fd) {
   return header;
 }
 
-bool skip_padding(int fd, std::uint8_t padding_length) {
+static bool skip_padding(int fd, std::uint8_t padding_length) {
   if (padding_length == 0) {
     return true;
   }
@@ -100,7 +99,7 @@ bool skip_padding(int fd, std::uint8_t padding_length) {
   return read_exact(fd, padding.data(), padding_length);
 }
 
-void send_records(int fd, std::uint16_t request_id, std::string_view payload) {
+static void send_records(int fd, std::uint16_t request_id, std::string_view payload) {
   std::size_t position = 0;
   while (position < payload.size()) {
     const std::size_t take = std::min(kMaxRecordContent, payload.size() - position);
@@ -113,23 +112,21 @@ void send_records(int fd, std::uint16_t request_id, std::string_view payload) {
   write_all(fd, encode_record(RecordType::Stdout, request_id, {}));
 }
 
-void send_end_request(int fd, std::uint16_t request_id) {
+static void send_end_request(int fd, std::uint16_t request_id) {
   std::string body(8, '\0');
   // applicationStatus = 0, protocolStatus = request complete, reserved.
   write_all(fd, encode_record(RecordType::EndRequest, request_id, body));
 }
 
-http::Response simple_response(int status, int weave_code) { return http::Response::json(status, weave_code); }
+static http::Response simple_response(int status, int weave_code) { return http::Response::json(status, weave_code); }
 
-void set_socket_timeout(int fd, int seconds) {
+static void set_socket_timeout(int fd, int seconds) {
   timeval timeout{};
   timeout.tv_sec = seconds;
   timeout.tv_usec = 0;
   ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
   ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 }
-
-} // namespace
 
 std::string encode_nv_pairs(const std::map<std::string, std::string, std::less<>> &pairs) {
   std::string out;

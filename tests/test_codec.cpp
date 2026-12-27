@@ -8,8 +8,6 @@
 
 using namespace ffsync;
 
-namespace {
-
 codec::Bytes bytes_of(std::string_view text) {
   codec::Bytes bytes;
   for (const char c : text) {
@@ -18,15 +16,13 @@ codec::Bytes bytes_of(std::string_view text) {
   return bytes;
 }
 
-std::string text_of(const codec::Bytes &bytes) {
+static std::string text_of(const codec::Bytes &bytes) {
   std::string text;
   for (const std::byte b : bytes) {
     text.push_back(static_cast<char>(std::to_integer<unsigned char>(b)));
   }
   return text;
 }
-
-} // namespace
 
 SYNC_TEST(codec, base64_rfc4648_vectors) {
   CHECK_EQ(codec::base64_encode(bytes_of("")), "");

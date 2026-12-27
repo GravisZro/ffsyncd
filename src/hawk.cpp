@@ -13,26 +13,25 @@
 #include "crypto.hpp"
 
 namespace ffsync::hawk {
-namespace {
 
-constexpr std::string_view kSigningInfo = "services.mozilla.com/tokenlib/v1/signing";
-constexpr std::string_view kDerivePrefix = "services.mozilla.com/tokenlib/v1/derive/";
+static constexpr std::string_view kSigningInfo = "services.mozilla.com/tokenlib/v1/signing";
+static constexpr std::string_view kDerivePrefix = "services.mozilla.com/tokenlib/v1/derive/";
 
-std::string to_lower(std::string_view text) {
+static std::string to_lower(std::string_view text) {
   std::string out(text);
   std::transform(out.begin(), out.end(), out.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return out;
 }
 
-std::string to_upper(std::string_view text) {
+static std::string to_upper(std::string_view text) {
   std::string out(text);
   std::transform(out.begin(), out.end(), out.begin(),
                  [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
   return out;
 }
 
-std::optional<std::int64_t> parse_int(std::string_view text) {
+static std::optional<std::int64_t> parse_int(std::string_view text) {
   std::int64_t value = 0;
   const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
   if (result.ec != std::errc{} || result.ptr != text.data() + text.size()) {
@@ -41,20 +40,18 @@ std::optional<std::int64_t> parse_int(std::string_view text) {
   return value;
 }
 
-std::string signing_key(std::string_view master_secret) {
+static std::string signing_key(std::string_view master_secret) {
   const auto key = crypto::hkdf_sha256(crypto::as_bytes(master_secret), {}, crypto::as_bytes(kSigningInfo));
   return std::string(crypto::as_string_view(key));
 }
 
-std::string derive_secret(std::string_view master_secret, std::string_view id, std::string_view salt) {
+static std::string derive_secret(std::string_view master_secret, std::string_view id, std::string_view salt) {
   std::string info(kDerivePrefix);
   info += id;
   const auto derived =
       crypto::hkdf_sha256(crypto::as_bytes(master_secret), crypto::as_bytes(salt), crypto::as_bytes(info));
   return codec::base64url_encode(derived);
 }
-
-} // namespace
 
 std::expected<Header, ApiError> parse_header(std::string_view value) {
   if (value.size() < 5 || value.substr(0, 5) != "Hawk ") {

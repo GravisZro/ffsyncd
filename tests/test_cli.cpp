@@ -8,9 +8,7 @@
 
 using namespace ffsync;
 
-namespace {
-
-std::expected<CliOptions, std::string> parse(std::vector<std::string> arguments) {
+static std::expected<CliOptions, std::string> parse(std::vector<std::string> arguments) {
   std::vector<char *> argv;
   argv.reserve(arguments.size());
   for (auto &argument : arguments) {
@@ -18,8 +16,6 @@ std::expected<CliOptions, std::string> parse(std::vector<std::string> arguments)
   }
   return parse_cli(static_cast<int>(argv.size()), argv.data());
 }
-
-} // namespace
 
 SYNC_TEST(cli, defaults_to_foreground_without_config) {
   auto options = parse({"ffsyncd"});

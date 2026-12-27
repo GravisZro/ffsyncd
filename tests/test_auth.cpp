@@ -11,14 +11,10 @@
 
 using namespace ffsync;
 
-namespace {
-
-std::string basic(std::string_view credentials) {
+static std::string basic(std::string_view credentials) {
   return "Basic " + codec::base64_encode(std::span<const std::byte>(
                         reinterpret_cast<const std::byte *>(credentials.data()), credentials.size()));
 }
-
-} // namespace
 
 SYNC_TEST(auth, parses_basic_credentials) {
   auto credentials = parse_basic_authorization(basic("alice:hunter2"));

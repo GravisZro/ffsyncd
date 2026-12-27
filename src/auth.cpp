@@ -15,18 +15,17 @@
 #include "codec.hpp"
 
 namespace ffsync {
-namespace {
 
-constexpr std::string_view kBasicScheme = "basic";
+static constexpr std::string_view kBasicScheme = "basic";
 
-std::string to_lower(std::string_view text) {
+static std::string to_lower(std::string_view text) {
   std::string out(text);
   std::transform(out.begin(), out.end(), out.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return out;
 }
 
-bool constant_time_equal(std::string_view left, std::string_view right) {
+static bool constant_time_equal(std::string_view left, std::string_view right) {
   if (left.size() != right.size()) {
     return false;
   }
@@ -37,17 +36,18 @@ bool constant_time_equal(std::string_view left, std::string_view right) {
   return difference == 0;
 }
 
-struct ConversationContext {
+struct PamConversationContext {
   std::string_view username;
   std::string_view password;
 };
 
-int conversation(int message_count, const struct pam_message **messages, struct pam_response **responses, void *data) {
+static int conversation(int message_count, const struct pam_message **messages, struct pam_response **responses,
+                        void *data) {
   if (message_count <= 0 || messages == nullptr || responses == nullptr || data == nullptr) {
     return PAM_CONV_ERR;
   }
 
-  auto *context = static_cast<ConversationContext *>(data);
+  auto *context = static_cast<PamConversationContext *>(data);
   auto *answers =
       static_cast<pam_response *>(std::calloc(static_cast<std::size_t>(message_count), sizeof(pam_response)));
   if (answers == nullptr) {
@@ -86,7 +86,7 @@ int conversation(int message_count, const struct pam_message **messages, struct 
   return PAM_SUCCESS;
 }
 
-std::expected<std::uint64_t, ApiError> linux_uid(std::string_view username) {
+static std::expected<std::uint64_t, ApiError> linux_uid(std::string_view username) {
   const std::string name(username);
   long suggested = ::sysconf(_SC_GETPW_R_SIZE_MAX);
   if (suggested < 0) {
@@ -102,8 +102,6 @@ std::expected<std::uint64_t, ApiError> linux_uid(std::string_view username) {
   }
   return static_cast<std::uint64_t>(entry.pw_uid);
 }
-
-} // namespace
 
 BasicCredentials::BasicCredentials(std::string username, std::string password)
     : m_username(std::move(username)), m_password(std::move(password)) {}
@@ -190,7 +188,7 @@ std::expected<UserIdentity, ApiError> PamAuthenticator::authenticate(std::string
     return std::unexpected(ApiError::unauthorized("Invalid credentials"));
   }
 
-  ConversationContext context{.username = username, .password = password};
+  PamConversationContext context{.username = username, .password = password};
   pam_conv conversation_config{.conv = &conversation, .appdata_ptr = &context};
 
   const std::string name(username);

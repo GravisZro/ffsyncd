@@ -19,16 +19,14 @@
 
 using namespace ffsync;
 
-namespace {
-
-std::string unique_path(std::string_view prefix) {
+static std::string unique_path(std::string_view prefix) {
   static std::uint64_t counter = 0;
   const auto name =
       std::string(prefix) + "-" + std::to_string(::getpid()) + "-" + std::to_string(++counter) + ".sqlite";
   return (std::filesystem::temp_directory_path() / name).string();
 }
 
-http::Request request(http::Method method, std::string path, std::string body = {}, std::string query = {}) {
+static http::Request request(http::Method method, std::string path, std::string body = {}, std::string query = {}) {
   http::Request result;
   result.method = method;
   result.method_text = method == http::Method::Post ? "POST" : "GET";
@@ -74,16 +72,14 @@ struct Fixture {
   }
 };
 
-std::string form_body(const std::string &challenge, const std::string &keys_jwk,
-                      std::string_view password = "hunter2") {
+static std::string form_body(const std::string &challenge, const std::string &keys_jwk,
+                             std::string_view password = "hunter2") {
   return "username=alice&password=" + std::string(password) +
          "&client_id=5882386c6d801776"
          "&scope=https%3A%2F%2Fidentity.mozilla.com%2Fapps%2Foldsync%20profile"
          "&state=state123&code_challenge=" +
          challenge + "&code_challenge_method=S256&keys_jwk=" + keys_jwk;
 }
-
-} // namespace
 
 SYNC_TEST(fxa, config_and_page) {
   Fixture fixture;
@@ -239,9 +235,7 @@ SYNC_TEST(fxa, bad_password_is_rejected) {
   CHECK_EQ(login->status, 401);
 }
 
-namespace {
-
-std::string session_id(const std::string &session_token) {
+static std::string session_id(const std::string &session_token) {
   const auto bytes = codec::hex_decode(session_token);
   CHECK(bytes.has_value());
   const auto derived =
@@ -249,7 +243,7 @@ std::string session_id(const std::string &session_token) {
   return codec::hex_encode(std::span<const std::byte>(derived.data(), 32));
 }
 
-std::string login(Fixture &fixture, std::string_view verifier, std::string_view password = "hunter2") {
+static std::string login(Fixture &fixture, std::string_view verifier, std::string_view password = "hunter2") {
   auto keypair = jwe::generate_keypair();
   CHECK(keypair.has_value());
   const auto keys_jwk = codec::base64url_encode_nopad(crypto::as_bytes(keypair->public_jwk));
@@ -260,8 +254,6 @@ std::string login(Fixture &fixture, std::string_view verifier, std::string_view 
   CHECK_EQ(response->status, 200);
   return response->body;
 }
-
-} // namespace
 
 SYNC_TEST(fxa, pkce_mismatch_and_wrong_client_are_rejected) {
   Fixture fixture;

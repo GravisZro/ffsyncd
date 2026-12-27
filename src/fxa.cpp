@@ -25,44 +25,43 @@
 #include "jwe.hpp"
 
 namespace ffsync {
-namespace {
 
-constexpr std::int64_t kCodeLifetime = 600;
-constexpr std::int64_t kAccessTokenLifetime = 6 * 60 * 60;
-constexpr std::int64_t kRefreshTokenLifetime = 30 * 24 * 60 * 60;
-constexpr std::string_view kOldSyncScope = "https://identity.mozilla.com/apps/oldsync";
+static constexpr std::int64_t kCodeLifetime = 600;
+static constexpr std::int64_t kAccessTokenLifetime = 6 * 60 * 60;
+static constexpr std::int64_t kRefreshTokenLifetime = 30 * 24 * 60 * 60;
+static constexpr std::string_view kOldSyncScope = "https://identity.mozilla.com/apps/oldsync";
 
-std::int64_t now_seconds() {
+static std::int64_t now_seconds() {
   return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-std::string random_hex(std::size_t bytes) { return codec::hex_encode(crypto::random_bytes(bytes)); }
+static std::string random_hex(std::size_t bytes) { return codec::hex_encode(crypto::random_bytes(bytes)); }
 
-std::string random_token() { return codec::base64url_encode_nopad(crypto::random_bytes(32)); }
+static std::string random_token() { return codec::base64url_encode_nopad(crypto::random_bytes(32)); }
 
-std::string token_hash(std::string_view token) { return crypto::sha256_hex(token); }
+static std::string token_hash(std::string_view token) { return crypto::sha256_hex(token); }
 
-std::string key_word(std::string_view context) { return "identity.mozilla.com/picl/v1/" + std::string(context); }
+static std::string key_word(std::string_view context) { return "identity.mozilla.com/picl/v1/" + std::string(context); }
 
-class SqliteError : public std::runtime_error {
+class FxaSqliteError : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;
 };
 
-struct Connection {
+struct FxaConnection {
   sqlite3 *db = nullptr;
-  Connection() = default;
-  explicit Connection(sqlite3 *handle) : db(handle) {}
-  Connection(const Connection &) = delete;
-  Connection &operator=(const Connection &) = delete;
-  ~Connection() {
+  FxaConnection() = default;
+  explicit FxaConnection(sqlite3 *handle) : db(handle) {}
+  FxaConnection(const FxaConnection &) = delete;
+  FxaConnection &operator=(const FxaConnection &) = delete;
+  ~FxaConnection() {
     if (db != nullptr) {
       sqlite3_close(db);
     }
   }
 };
 
-Connection open_connection(const std::string &path, bool create) {
+static FxaConnection open_connection(const std::string &path, bool create) {
   sqlite3 *handle = nullptr;
   const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (create ? SQLITE_OPEN_CREATE : 0);
   const int result = sqlite3_open_v2(path.c_str(), &handle, flags, nullptr);
@@ -71,55 +70,55 @@ Connection open_connection(const std::string &path, bool create) {
     if (handle != nullptr) {
       sqlite3_close(handle);
     }
-    throw SqliteError(message);
+    throw FxaSqliteError(message);
   }
   sqlite3_busy_timeout(handle, 5000);
-  return Connection(handle);
+  return FxaConnection(handle);
 }
 
-void exec(sqlite3 *db, std::string_view sql) {
+static void exec(sqlite3 *db, std::string_view sql) {
   char *error = nullptr;
   if (sqlite3_exec(db, std::string(sql).c_str(), nullptr, nullptr, &error) != SQLITE_OK) {
     std::string message = error != nullptr ? error : sqlite3_errmsg(db);
     sqlite3_free(error);
-    throw SqliteError(message);
+    throw FxaSqliteError(message);
   }
 }
 
-class Statement {
+class FxaStatement {
 public:
-  Statement(sqlite3 *db, std::string_view sql) : m_db(db) {
+  FxaStatement(sqlite3 *db, std::string_view sql) : m_db(db) {
     if (sqlite3_prepare_v2(db, sql.data(), static_cast<int>(sql.size()), &m_statement, nullptr) != SQLITE_OK) {
-      throw SqliteError(sqlite3_errmsg(db));
+      throw FxaSqliteError(sqlite3_errmsg(db));
     }
   }
-  Statement(const Statement &) = delete;
-  Statement &operator=(const Statement &) = delete;
-  ~Statement() {
+  FxaStatement(const FxaStatement &) = delete;
+  FxaStatement &operator=(const FxaStatement &) = delete;
+  ~FxaStatement() {
     if (m_statement != nullptr) {
       sqlite3_finalize(m_statement);
     }
   }
 
-  Statement &bind_int(int index, std::int64_t value) {
+  FxaStatement &bind_int(int index, std::int64_t value) {
     if (sqlite3_bind_int64(m_statement, index, value) != SQLITE_OK) {
-      throw SqliteError(sqlite3_errmsg(m_db));
+      throw FxaSqliteError(sqlite3_errmsg(m_db));
     }
     return *this;
   }
-  Statement &bind_opt_int(int index, std::optional<std::int64_t> value) {
+  FxaStatement &bind_opt_int(int index, std::optional<std::int64_t> value) {
     if (value.has_value()) {
       return bind_int(index, *value);
     }
     if (sqlite3_bind_null(m_statement, index) != SQLITE_OK) {
-      throw SqliteError(sqlite3_errmsg(m_db));
+      throw FxaSqliteError(sqlite3_errmsg(m_db));
     }
     return *this;
   }
-  Statement &bind_text(int index, std::string_view value) {
+  FxaStatement &bind_text(int index, std::string_view value) {
     if (sqlite3_bind_text(m_statement, index, value.data(), static_cast<int>(value.size()), SQLITE_TRANSIENT) !=
         SQLITE_OK) {
-      throw SqliteError(sqlite3_errmsg(m_db));
+      throw FxaSqliteError(sqlite3_errmsg(m_db));
     }
     return *this;
   }
@@ -131,7 +130,7 @@ public:
     if (result == SQLITE_DONE) {
       return false;
     }
-    throw SqliteError(sqlite3_errmsg(m_db));
+    throw FxaSqliteError(sqlite3_errmsg(m_db));
   }
   void execute() {
     while (next()) {
@@ -152,7 +151,7 @@ private:
   sqlite3_stmt *m_statement = nullptr;
 };
 
-template <typename Function> auto guard(Function &&function) -> std::invoke_result_t<Function> {
+template <typename Function> static auto guard(Function &&function) -> std::invoke_result_t<Function> {
   using Result = std::invoke_result_t<Function>;
   try {
     return std::invoke(std::forward<Function>(function));
@@ -161,7 +160,7 @@ template <typename Function> auto guard(Function &&function) -> std::invoke_resu
   }
 }
 
-std::map<std::string, std::string, std::less<>> parse_form(std::string_view body) {
+static std::map<std::string, std::string, std::less<>> parse_form(std::string_view body) {
   std::map<std::string, std::string, std::less<>> fields;
   std::size_t position = 0;
   while (position <= body.size()) {
@@ -184,27 +183,27 @@ std::map<std::string, std::string, std::less<>> parse_form(std::string_view body
   return fields;
 }
 
-std::string_view field(const std::map<std::string, std::string, std::less<>> &fields, std::string_view name) {
+static std::string_view field(const std::map<std::string, std::string, std::less<>> &fields, std::string_view name) {
   const auto iterator = fields.find(name);
   return iterator == fields.end() ? std::string_view{} : iterator->second;
 }
 
-http::Response fxa_error(int status, int errno_value, std::string message) {
+static http::Response fxa_error(int status, int errno_value, std::string message) {
   return http::Response::json(
       status, nlohmann::json{
                   {"code", status}, {"errno", errno_value}, {"error", "Bad Request"}, {"message", std::move(message)}});
 }
 
-http::Response unauthorized() { return fxa_error(401, 110, "Unauthorized"); }
+static http::Response unauthorized() { return fxa_error(401, 110, "Unauthorized"); }
 
-bool is_valid_email_local(std::string_view username) {
+static bool is_valid_email_local(std::string_view username) {
   return !username.empty() && std::all_of(username.begin(), username.end(), [](unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
            c == '-';
   });
 }
 
-std::optional<std::uint16_t> port_from_host(std::string_view host) {
+static std::optional<std::uint16_t> port_from_host(std::string_view host) {
   const auto colon = host.rfind(':');
   if (colon == std::string_view::npos) {
     return 80;
@@ -218,12 +217,12 @@ std::optional<std::uint16_t> port_from_host(std::string_view host) {
   return static_cast<std::uint16_t>(port);
 }
 
-std::string host_without_port(std::string_view host) {
+static std::string host_without_port(std::string_view host) {
   const auto colon = host.rfind(':');
   return colon == std::string_view::npos ? std::string(host) : std::string(host.substr(0, colon));
 }
 
-const char *kSchema = R"SQL(
+static const char *kSchema = R"SQL(
 CREATE TABLE IF NOT EXISTS accounts (
     uid        TEXT PRIMARY KEY,
     username   TEXT UNIQUE NOT NULL,
@@ -326,8 +325,6 @@ document.getElementById("form").addEventListener("submit", async (event) => {
 });
 </script></body></html>)HTML";
 
-} // namespace
-
 FxaService::FxaService(Settings settings, std::shared_ptr<Authenticator> authenticator)
     : m_settings(std::move(settings)), m_authenticator(std::move(authenticator)), m_path(m_settings.fxa_database_url) {}
 
@@ -335,7 +332,7 @@ FxaService::~FxaService() = default;
 
 std::expected<void, DbError> FxaService::initialize() {
   return guard([&]() -> std::expected<void, DbError> {
-    Connection connection = open_connection(m_path, true);
+    FxaConnection connection = open_connection(m_path, true);
     exec(connection.db, "PRAGMA journal_mode = WAL");
     exec(connection.db, kSchema);
     return {};
@@ -345,12 +342,12 @@ std::expected<void, DbError> FxaService::initialize() {
 std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_view username,
                                                                     std::uint64_t linux_uid) {
   return guard([&]() -> std::expected<Account, DbError> {
-    Connection connection = open_connection(m_path, true);
+    FxaConnection connection = open_connection(m_path, true);
     const std::string uid = crypto::sha256_hex(username).substr(0, 32);
     const std::string email = std::string(username) + "@" + m_settings.fxa_email_domain;
 
-    Statement select(connection.db, "SELECT uid, username, email, linux_uid, scoped_key, "
-                                    "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
+    FxaStatement select(connection.db, "SELECT uid, username, email, linux_uid, scoped_key, "
+                                       "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
     select.bind_text(1, uid);
     if (select.next()) {
       return Account{.uid = select.column_text(0),
@@ -375,8 +372,8 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_
     const std::string kid = std::to_string(now_seconds()) + "-" +
                             codec::base64url_encode_nopad(std::span<const std::byte>(fingerprint.data(), 16));
 
-    Statement insert(connection.db, "INSERT INTO accounts(uid, username, email, linux_uid, scoped_key, "
-                                    "scoped_kid, key_a, key_b, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    FxaStatement insert(connection.db, "INSERT INTO accounts(uid, username, email, linux_uid, scoped_key, "
+                                       "scoped_kid, key_a, key_b, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)");
     insert.bind_text(1, uid);
     insert.bind_text(2, username);
     insert.bind_text(3, email);
@@ -402,9 +399,9 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_
 
 std::expected<std::optional<FxaService::Account>, DbError> FxaService::account_by_uid(std::string_view uid) {
   return guard([&]() -> std::expected<std::optional<Account>, DbError> {
-    Connection connection = open_connection(m_path, true);
-    Statement select(connection.db, "SELECT uid, username, email, linux_uid, scoped_key, "
-                                    "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
+    FxaConnection connection = open_connection(m_path, true);
+    FxaStatement select(connection.db, "SELECT uid, username, email, linux_uid, scoped_key, "
+                                       "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
     select.bind_text(1, uid);
     if (!select.next()) {
       return std::optional<Account>{};
@@ -423,9 +420,9 @@ std::expected<std::optional<FxaService::Account>, DbError> FxaService::account_b
 
 std::expected<std::optional<FxaService::Account>, DbError> FxaService::account_by_access_token(std::string_view token) {
   return guard([&]() -> std::expected<std::optional<Account>, DbError> {
-    Connection connection = open_connection(m_path, true);
-    Statement select(connection.db, "SELECT uid FROM oauth_tokens WHERE token_hash = ? "
-                                    "AND kind = 'access' AND expires_at > ?");
+    FxaConnection connection = open_connection(m_path, true);
+    FxaStatement select(connection.db, "SELECT uid FROM oauth_tokens WHERE token_hash = ? "
+                                       "AND kind = 'access' AND expires_at > ?");
     select.bind_text(1, token_hash(token));
     select.bind_int(2, now_seconds());
     if (!select.next()) {
@@ -438,7 +435,7 @@ std::expected<std::optional<FxaService::Account>, DbError> FxaService::account_b
 
 std::expected<std::string, DbError> FxaService::create_session(std::string_view uid) {
   return guard([&]() -> std::expected<std::string, DbError> {
-    Connection connection = open_connection(m_path, true);
+    FxaConnection connection = open_connection(m_path, true);
     const std::string token = random_hex(32);
     const auto token_bytes = codec::hex_decode(token);
     if (!token_bytes.has_value()) {
@@ -448,8 +445,8 @@ std::expected<std::string, DbError> FxaService::create_session(std::string_view 
     const std::string id = codec::hex_encode(std::span<const std::byte>(derived.data(), 32));
     const std::string key = codec::hex_encode(std::span<const std::byte>(derived.data() + 32, 32));
 
-    Statement insert(connection.db, "INSERT INTO sessions(id, key, uid, created_at) "
-                                    "VALUES(?, ?, ?, ?)");
+    FxaStatement insert(connection.db, "INSERT INTO sessions(id, key, uid, created_at) "
+                                       "VALUES(?, ?, ?, ?)");
     insert.bind_text(1, id);
     insert.bind_text(2, key);
     insert.bind_text(3, uid);
@@ -461,8 +458,8 @@ std::expected<std::string, DbError> FxaService::create_session(std::string_view 
 
 std::expected<std::optional<FxaService::Session>, DbError> FxaService::session_by_id(std::string_view id) {
   return guard([&]() -> std::expected<std::optional<Session>, DbError> {
-    Connection connection = open_connection(m_path, true);
-    Statement select(connection.db, "SELECT id, key, uid FROM sessions WHERE id = ?");
+    FxaConnection connection = open_connection(m_path, true);
+    FxaStatement select(connection.db, "SELECT id, key, uid FROM sessions WHERE id = ?");
     select.bind_text(1, id);
     if (!select.next()) {
       return std::optional<Session>{};
@@ -486,9 +483,9 @@ FxaService::authenticate_session(const http::Request &request) {
     }
     // fxa-client authenticates device registration and fxa-credentials
     // token requests with the OAuth refresh token as a bearer token.
-    Connection connection = open_connection(m_path, true);
-    Statement select(connection.db, "SELECT uid FROM oauth_tokens WHERE token_hash = ? "
-                                    "AND kind = 'refresh' AND expires_at > ?");
+    FxaConnection connection = open_connection(m_path, true);
+    FxaStatement select(connection.db, "SELECT uid FROM oauth_tokens WHERE token_hash = ? "
+                                       "AND kind = 'refresh' AND expires_at > ?");
     select.bind_text(1, token_hash(bearer));
     select.bind_int(2, now_seconds());
     if (!select.next()) {
@@ -547,10 +544,10 @@ std::expected<std::string, DbError> FxaService::create_code(std::string_view uid
                                                             std::string_view scope, std::string_view challenge,
                                                             std::string_view keys_jwk) {
   return guard([&]() -> std::expected<std::string, DbError> {
-    Connection connection = open_connection(m_path, true);
+    FxaConnection connection = open_connection(m_path, true);
     const std::string code = random_hex(16);
-    Statement insert(connection.db, "INSERT INTO oauth_codes(code, uid, client_id, scope, code_challenge, "
-                                    "keys_jwk, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)");
+    FxaStatement insert(connection.db, "INSERT INTO oauth_codes(code, uid, client_id, scope, code_challenge, "
+                                       "keys_jwk, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)");
     insert.bind_text(1, code);
     insert.bind_text(2, uid);
     insert.bind_text(3, client_id);
@@ -566,10 +563,10 @@ std::expected<std::string, DbError> FxaService::create_code(std::string_view uid
 std::expected<std::string, DbError> FxaService::issue_access_token(std::string_view uid, std::string_view client_id,
                                                                    std::string_view scope) {
   return guard([&]() -> std::expected<std::string, DbError> {
-    Connection connection = open_connection(m_path, true);
+    FxaConnection connection = open_connection(m_path, true);
     const std::string token = random_token();
-    Statement insert(connection.db, "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, "
-                                    "created_at, expires_at) VALUES(?, ?, ?, ?, 'access', ?, ?)");
+    FxaStatement insert(connection.db, "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, "
+                                       "created_at, expires_at) VALUES(?, ?, ?, ?, 'access', ?, ?)");
     insert.bind_text(1, token_hash(token));
     insert.bind_text(2, uid);
     insert.bind_text(3, client_id);
@@ -584,10 +581,10 @@ std::expected<std::string, DbError> FxaService::issue_access_token(std::string_v
 std::expected<std::string, DbError> FxaService::issue_refresh_token(std::string_view uid, std::string_view client_id,
                                                                     std::string_view scope) {
   return guard([&]() -> std::expected<std::string, DbError> {
-    Connection connection = open_connection(m_path, true);
+    FxaConnection connection = open_connection(m_path, true);
     const std::string token = random_token();
-    Statement insert(connection.db, "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, "
-                                    "created_at, expires_at) VALUES(?, ?, ?, ?, 'refresh', ?, ?)");
+    FxaStatement insert(connection.db, "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, "
+                                       "created_at, expires_at) VALUES(?, ?, ?, ?, 'refresh', ?, ?)");
     insert.bind_text(1, token_hash(token));
     insert.bind_text(2, uid);
     insert.bind_text(3, client_id);
@@ -802,9 +799,9 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
       return fxa_error(400, 108, "Missing parameters");
     }
 
-    Connection connection = open_connection(m_path, true);
-    Statement select(connection.db, "SELECT uid, client_id, scope, code_challenge, keys_jwk, created_at, used "
-                                    "FROM oauth_codes WHERE code = ?");
+    FxaConnection connection = open_connection(m_path, true);
+    FxaStatement select(connection.db, "SELECT uid, client_id, scope, code_challenge, keys_jwk, created_at, used "
+                                       "FROM oauth_codes WHERE code = ?");
     select.bind_text(1, code);
     if (!select.next()) {
       return fxa_error(400, 105, "Unknown code");
@@ -829,7 +826,7 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
         return fxa_error(400, 109, "Invalid code verifier");
       }
     }
-    Statement mark(connection.db, "UPDATE oauth_codes SET used = 1 WHERE code = ?");
+    FxaStatement mark(connection.db, "UPDATE oauth_codes SET used = 1 WHERE code = ?");
     mark.bind_text(1, code);
     mark.execute();
 
@@ -863,9 +860,9 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
     if (refresh.empty() || client_id.empty()) {
       return fxa_error(400, 108, "Missing parameters");
     }
-    Connection connection = open_connection(m_path, true);
-    Statement select(connection.db, "SELECT uid, scope FROM oauth_tokens WHERE token_hash = ? "
-                                    "AND kind = 'refresh' AND expires_at > ?");
+    FxaConnection connection = open_connection(m_path, true);
+    FxaStatement select(connection.db, "SELECT uid, scope FROM oauth_tokens WHERE token_hash = ? "
+                                       "AND kind = 'refresh' AND expires_at > ?");
     select.bind_text(1, token_hash(refresh));
     select.bind_int(2, now_seconds());
     if (!select.next()) {
@@ -926,8 +923,8 @@ std::optional<http::Response> FxaService::handle_session_destroy(const http::Req
   if (!session.has_value() || !session->has_value()) {
     return unauthorized();
   }
-  Connection connection = open_connection(m_path, true);
-  Statement remove(connection.db, "DELETE FROM sessions WHERE id = ?");
+  FxaConnection connection = open_connection(m_path, true);
+  FxaStatement remove(connection.db, "DELETE FROM sessions WHERE id = ?");
   remove.bind_text(1, (*session)->id);
   remove.execute();
   return http::Response::json(200, nlohmann::json::object());
@@ -947,8 +944,8 @@ std::optional<http::Response> FxaService::handle_devices(const http::Request &re
   if (!session.has_value() || !session->has_value()) {
     return unauthorized();
   }
-  Connection connection = open_connection(m_path, true);
-  Statement select(connection.db, "SELECT id, name, type, created_at FROM devices WHERE uid = ?");
+  FxaConnection connection = open_connection(m_path, true);
+  FxaStatement select(connection.db, "SELECT id, name, type, created_at FROM devices WHERE uid = ?");
   select.bind_text(1, (*session)->uid);
   nlohmann::json devices = nlohmann::json::array();
   while (select.next()) {
@@ -979,8 +976,8 @@ std::optional<http::Response> FxaService::handle_device(const http::Request &req
   const std::string name = body.value("name", "Firefox");
   const std::string type = body.value("type", "desktop");
   const std::string id = random_hex(16);
-  Connection connection = open_connection(m_path, true);
-  Statement insert(connection.db, "INSERT INTO devices(id, uid, name, type, created_at) VALUES(?, ?, ?, ?, ?)");
+  FxaConnection connection = open_connection(m_path, true);
+  FxaStatement insert(connection.db, "INSERT INTO devices(id, uid, name, type, created_at) VALUES(?, ?, ?, ?, ?)");
   insert.bind_text(1, id);
   insert.bind_text(2, (*session)->uid);
   insert.bind_text(3, name);
@@ -1002,8 +999,8 @@ std::optional<http::Response> FxaService::handle_oauth_destroy(const http::Reque
   }
   const std::string token = body.value("token", body.value("refresh_token", ""));
   if (!token.empty()) {
-    Connection connection = open_connection(m_path, true);
-    Statement remove(connection.db, "DELETE FROM oauth_tokens WHERE token_hash = ?");
+    FxaConnection connection = open_connection(m_path, true);
+    FxaStatement remove(connection.db, "DELETE FROM oauth_tokens WHERE token_hash = ?");
     remove.bind_text(1, token_hash(token));
     remove.execute();
   }

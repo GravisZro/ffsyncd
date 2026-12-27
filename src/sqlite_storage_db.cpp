@@ -20,28 +20,27 @@
 #include "codec.hpp"
 
 namespace ffsync {
-namespace {
 
-constexpr std::int64_t kDefaultBsoTtl = 2'100'000'000;
-constexpr std::int64_t kMaxTtl = 2'100'000'000;
-constexpr std::int64_t kBatchLifetime = 2 * 60 * 60 * 1000;
-constexpr std::int64_t kDefaultLimit = 10'000;
-constexpr std::int64_t kTombstoneCollection = 0;
-constexpr std::int64_t kFirstCustomCollectionId = 101;
+static constexpr std::int64_t kDefaultBsoTtl = 2'100'000'000;
+static constexpr std::int64_t kMaxTtl = 2'100'000'000;
+static constexpr std::int64_t kBatchLifetime = 2 * 60 * 60 * 1000;
+static constexpr std::int64_t kDefaultLimit = 10'000;
+static constexpr std::int64_t kTombstoneCollection = 0;
+static constexpr std::int64_t kFirstCustomCollectionId = 101;
 
-class SqliteError : public std::runtime_error {
+class StorageSqliteError : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;
 };
 
-class SqliteConstraint : public SqliteError {
+class StorageSqliteConstraint : public StorageSqliteError {
 public:
-  using SqliteError::SqliteError;
+  using StorageSqliteError::StorageSqliteError;
 };
 
-class DbFailure : public std::exception {
+class StorageDbFailure : public std::exception {
 public:
-  explicit DbFailure(DbError error) : m_error(std::move(error)) {}
+  explicit StorageDbFailure(DbError error) : m_error(std::move(error)) {}
   [[nodiscard]] const DbError &error() const { return m_error; }
   [[nodiscard]] const char *what() const noexcept override { return "database error"; }
 
@@ -49,17 +48,17 @@ private:
   DbError m_error;
 };
 
-[[noreturn]] void fail_sqlite(sqlite3 *db) { throw SqliteError(sqlite3_errmsg(db)); }
+[[noreturn]] static void fail_sqlite(sqlite3 *db) { throw StorageSqliteError(sqlite3_errmsg(db)); }
 
-struct Connection {
+struct StorageConnection {
   sqlite3 *db = nullptr;
 
-  Connection() = default;
-  explicit Connection(sqlite3 *handle) : db(handle) {}
-  Connection(const Connection &) = delete;
-  Connection &operator=(const Connection &) = delete;
-  Connection(Connection &&other) noexcept : db(std::exchange(other.db, nullptr)) {}
-  Connection &operator=(Connection &&other) noexcept {
+  StorageConnection() = default;
+  explicit StorageConnection(sqlite3 *handle) : db(handle) {}
+  StorageConnection(const StorageConnection &) = delete;
+  StorageConnection &operator=(const StorageConnection &) = delete;
+  StorageConnection(StorageConnection &&other) noexcept : db(std::exchange(other.db, nullptr)) {}
+  StorageConnection &operator=(StorageConnection &&other) noexcept {
     if (this != &other) {
       if (db != nullptr) {
         sqlite3_close(db);
@@ -68,14 +67,14 @@ struct Connection {
     }
     return *this;
   }
-  ~Connection() {
+  ~StorageConnection() {
     if (db != nullptr) {
       sqlite3_close(db);
     }
   }
 };
 
-Connection open_connection(const std::string &path, bool create) {
+static StorageConnection open_connection(const std::string &path, bool create) {
   sqlite3 *handle = nullptr;
   const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (create ? SQLITE_OPEN_CREATE : 0);
   const int result = sqlite3_open_v2(path.c_str(), &handle, flags, nullptr);
@@ -84,53 +83,53 @@ Connection open_connection(const std::string &path, bool create) {
     if (handle != nullptr) {
       sqlite3_close(handle);
     }
-    throw SqliteError(message);
+    throw StorageSqliteError(message);
   }
   sqlite3_busy_timeout(handle, 5000);
   if (sqlite3_exec(handle, "PRAGMA foreign_keys = ON", nullptr, nullptr, nullptr) != SQLITE_OK) {
     const std::string message = sqlite3_errmsg(handle);
     sqlite3_close(handle);
-    throw SqliteError(message);
+    throw StorageSqliteError(message);
   }
-  return Connection(handle);
+  return StorageConnection(handle);
 }
 
-void exec(sqlite3 *db, std::string_view sql) {
+static void exec(sqlite3 *db, std::string_view sql) {
   char *error = nullptr;
   const int result = sqlite3_exec(db, std::string(sql).c_str(), nullptr, nullptr, &error);
   if (result != SQLITE_OK) {
     std::string message = error != nullptr ? error : sqlite3_errmsg(db);
     sqlite3_free(error);
-    throw SqliteError(message);
+    throw StorageSqliteError(message);
   }
 }
 
-class Statement {
+class StorageStatement {
 public:
-  Statement(sqlite3 *db, std::string_view sql) : m_db(db) {
+  StorageStatement(sqlite3 *db, std::string_view sql) : m_db(db) {
     const int result = sqlite3_prepare_v2(db, sql.data(), static_cast<int>(sql.size()), &m_statement, nullptr);
     if (result != SQLITE_OK) {
       fail_sqlite(db);
     }
   }
 
-  Statement(const Statement &) = delete;
-  Statement &operator=(const Statement &) = delete;
+  StorageStatement(const StorageStatement &) = delete;
+  StorageStatement &operator=(const StorageStatement &) = delete;
 
-  ~Statement() {
+  ~StorageStatement() {
     if (m_statement != nullptr) {
       sqlite3_finalize(m_statement);
     }
   }
 
-  Statement &bind_int(int index, std::int64_t value) {
+  StorageStatement &bind_int(int index, std::int64_t value) {
     if (sqlite3_bind_int64(m_statement, index, value) != SQLITE_OK) {
       fail_sqlite(m_db);
     }
     return *this;
   }
 
-  Statement &bind_opt_int(int index, std::optional<std::int64_t> value) {
+  StorageStatement &bind_opt_int(int index, std::optional<std::int64_t> value) {
     if (value.has_value()) {
       return bind_int(index, *value);
     }
@@ -140,7 +139,7 @@ public:
     return *this;
   }
 
-  Statement &bind_text(int index, std::string_view value) {
+  StorageStatement &bind_text(int index, std::string_view value) {
     if (sqlite3_bind_text(m_statement, index, value.data(), static_cast<int>(value.size()), SQLITE_TRANSIENT) !=
         SQLITE_OK) {
       fail_sqlite(m_db);
@@ -148,7 +147,7 @@ public:
     return *this;
   }
 
-  Statement &bind_opt_text(int index, const std::optional<std::string> &value) {
+  StorageStatement &bind_opt_text(int index, const std::optional<std::string> &value) {
     if (value.has_value()) {
       return bind_text(index, *value);
     }
@@ -162,7 +161,7 @@ public:
   int step() {
     const int result = sqlite3_step(m_statement);
     if (result == SQLITE_CONSTRAINT) {
-      throw SqliteConstraint(sqlite3_errmsg(m_db));
+      throw StorageSqliteConstraint(sqlite3_errmsg(m_db));
     }
     if (result != SQLITE_ROW && result != SQLITE_DONE) {
       fail_sqlite(m_db);
@@ -211,24 +210,24 @@ private:
   sqlite3_stmt *m_statement = nullptr;
 };
 
-template <typename Function> auto guard(Function &&function) -> std::invoke_result_t<Function> {
+template <typename Function> static auto guard(Function &&function) -> std::invoke_result_t<Function> {
   using Result = std::invoke_result_t<Function>;
   try {
     return std::invoke(std::forward<Function>(function));
-  } catch (const DbFailure &failure) {
+  } catch (const StorageDbFailure &failure) {
     return Result(std::unexpected(failure.error()));
   } catch (const std::exception &error) {
     return Result(std::unexpected(DbError::internal(error.what())));
   }
 }
 
-std::string encode_batch_id(std::int64_t id) {
+static std::string encode_batch_id(std::int64_t id) {
   const std::string text = std::to_string(id);
   const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(text.data()), text.size());
   return codec::base64_encode(bytes);
 }
 
-std::int64_t decode_batch_id(std::string_view id) {
+static std::int64_t decode_batch_id(std::string_view id) {
   std::vector<std::byte> bytes;
   if (auto decoded = codec::base64_decode(id); decoded.has_value()) {
     bytes = std::move(*decoded);
@@ -242,12 +241,12 @@ std::int64_t decode_batch_id(std::string_view id) {
   const auto *end = begin + bytes.size();
   const auto result = std::from_chars(begin, end, value);
   if (result.ec != std::errc{} || result.ptr != end) {
-    throw DbFailure(DbError::internal("Invalid batch_id"));
+    throw StorageDbFailure(DbError::internal("Invalid batch_id"));
   }
   return value;
 }
 
-std::string in_placeholders(std::size_t count) {
+static std::string in_placeholders(std::size_t count) {
   std::string placeholders;
   for (std::size_t i = 0; i < count; ++i) {
     if (i != 0) {
@@ -258,9 +257,9 @@ std::string in_placeholders(std::size_t count) {
   return placeholders;
 }
 
-class SqliteSession final : public DbSession {
+class StorageSession final : public DbSession {
 public:
-  SqliteSession(std::string path, QuotaConfig quota)
+  StorageSession(std::string path, QuotaConfig quota)
       : m_connection(open_connection(path, true)), m_quota(quota), m_timestamp(SyncTimestamp::now()) {}
 
   std::expected<void, DbError> begin(bool for_write) override {
@@ -299,16 +298,16 @@ public:
   std::expected<std::map<std::string, SyncTimestamp>, DbError>
   get_collection_timestamps(std::uint64_t user_id) override {
     return guard([&]() -> std::expected<std::map<std::string, SyncTimestamp>, DbError> {
-      Statement statement(db(), "SELECT c.name, uc.last_modified FROM user_collections uc "
-                                "JOIN collections c ON c.id = uc.collection "
-                                "WHERE uc.userid = ? AND uc.collection != ?");
+      StorageStatement statement(db(), "SELECT c.name, uc.last_modified FROM user_collections uc "
+                                       "JOIN collections c ON c.id = uc.collection "
+                                       "WHERE uc.userid = ? AND uc.collection != ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, kTombstoneCollection);
       std::map<std::string, SyncTimestamp> result;
       while (statement.next()) {
         auto modified = SyncTimestamp::from_i64(statement.column_int64(1));
         if (!modified.has_value()) {
-          throw DbFailure(DbError::internal(modified.error()));
+          throw StorageDbFailure(DbError::internal(modified.error()));
         }
         result.emplace(statement.column_text(0), *modified);
       }
@@ -320,16 +319,16 @@ public:
                                                                  const std::string &collection) override {
     return guard([&]() -> std::expected<SyncTimestamp, DbError> {
       const std::int64_t collection_id = require_collection_id(collection);
-      Statement statement(db(), "SELECT last_modified FROM user_collections "
-                                "WHERE userid = ? AND collection = ?");
+      StorageStatement statement(db(), "SELECT last_modified FROM user_collections "
+                                       "WHERE userid = ? AND collection = ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, collection_id);
       if (!statement.next()) {
-        throw DbFailure(DbError::collection_not_found());
+        throw StorageDbFailure(DbError::collection_not_found());
       }
       auto modified = SyncTimestamp::from_i64(statement.column_int64(0));
       if (!modified.has_value()) {
-        throw DbFailure(DbError::internal(modified.error()));
+        throw StorageDbFailure(DbError::internal(modified.error()));
       }
       return *modified;
     });
@@ -337,9 +336,9 @@ public:
 
   std::expected<std::map<std::string, std::int64_t>, DbError> get_collection_counts(std::uint64_t user_id) override {
     return guard([&]() -> std::expected<std::map<std::string, std::int64_t>, DbError> {
-      Statement statement(db(), "SELECT c.name, COUNT(b.id) FROM bso b "
-                                "JOIN collections c ON c.id = b.collection "
-                                "WHERE b.userid = ? AND b.ttl > ? GROUP BY b.collection");
+      StorageStatement statement(db(), "SELECT c.name, COUNT(b.id) FROM bso b "
+                                       "JOIN collections c ON c.id = b.collection "
+                                       "WHERE b.userid = ? AND b.ttl > ? GROUP BY b.collection");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, m_timestamp.as_i64());
       std::map<std::string, std::int64_t> result;
@@ -352,9 +351,9 @@ public:
 
   std::expected<std::map<std::string, std::int64_t>, DbError> get_collection_usage(std::uint64_t user_id) override {
     return guard([&]() -> std::expected<std::map<std::string, std::int64_t>, DbError> {
-      Statement statement(db(), "SELECT c.name, COALESCE(SUM(LENGTH(b.payload)), 0) FROM bso b "
-                                "JOIN collections c ON c.id = b.collection "
-                                "WHERE b.userid = ? AND b.ttl > ? GROUP BY b.collection");
+      StorageStatement statement(db(), "SELECT c.name, COALESCE(SUM(LENGTH(b.payload)), 0) FROM bso b "
+                                       "JOIN collections c ON c.id = b.collection "
+                                       "WHERE b.userid = ? AND b.ttl > ? GROUP BY b.collection");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, m_timestamp.as_i64());
       std::map<std::string, std::int64_t> result;
@@ -367,15 +366,15 @@ public:
 
   std::expected<SyncTimestamp, DbError> get_storage_timestamp(std::uint64_t user_id) override {
     return guard([&]() -> std::expected<SyncTimestamp, DbError> {
-      Statement statement(db(), "SELECT COALESCE(MAX(last_modified), 0) "
-                                "FROM user_collections WHERE userid = ?");
+      StorageStatement statement(db(), "SELECT COALESCE(MAX(last_modified), 0) "
+                                       "FROM user_collections WHERE userid = ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       if (!statement.next()) {
         return SyncTimestamp::zero();
       }
       auto modified = SyncTimestamp::from_i64(statement.column_int64(0));
       if (!modified.has_value()) {
-        throw DbFailure(DbError::internal(modified.error()));
+        throw StorageDbFailure(DbError::internal(modified.error()));
       }
       return *modified;
     });
@@ -383,8 +382,8 @@ public:
 
   std::expected<std::uint64_t, DbError> get_storage_usage(std::uint64_t user_id) override {
     return guard([&]() -> std::expected<std::uint64_t, DbError> {
-      Statement statement(db(), "SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM bso "
-                                "WHERE userid = ? AND ttl > ?");
+      StorageStatement statement(db(), "SELECT COALESCE(SUM(LENGTH(payload)), 0) FROM bso "
+                                       "WHERE userid = ? AND ttl > ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, m_timestamp.as_i64());
       if (!statement.next()) {
@@ -396,9 +395,9 @@ public:
 
   std::expected<QuotaUsage, DbError> get_quota_usage(std::uint64_t user_id) override {
     return guard([&]() -> std::expected<QuotaUsage, DbError> {
-      Statement statement(db(), "SELECT COALESCE(SUM(COALESCE(total_bytes, 0)), 0), "
-                                "COALESCE(SUM(COALESCE(\"count\", 0)), 0) "
-                                "FROM user_collections WHERE userid = ?");
+      StorageStatement statement(db(), "SELECT COALESCE(SUM(COALESCE(total_bytes, 0)), 0), "
+                                       "COALESCE(SUM(COALESCE(\"count\", 0)), 0) "
+                                       "FROM user_collections WHERE userid = ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       if (!statement.next()) {
         return QuotaUsage{};
@@ -412,11 +411,11 @@ public:
 
   std::expected<void, DbError> delete_storage(std::uint64_t user_id) override {
     return guard([&]() -> std::expected<void, DbError> {
-      Statement bsos(db(), "DELETE FROM bso WHERE userid = ?");
+      StorageStatement bsos(db(), "DELETE FROM bso WHERE userid = ?");
       bsos.bind_int(1, static_cast<std::int64_t>(user_id));
       bsos.execute();
 
-      Statement collections(db(), "DELETE FROM user_collections WHERE userid = ?");
+      StorageStatement collections(db(), "DELETE FROM user_collections WHERE userid = ?");
       collections.bind_int(1, static_cast<std::int64_t>(user_id));
       collections.execute();
       return {};
@@ -429,20 +428,20 @@ public:
       const std::int64_t collection_id = require_collection_id(collection);
       std::int64_t affected = 0;
 
-      Statement bsos(db(), "DELETE FROM bso WHERE userid = ? AND collection = ?");
+      StorageStatement bsos(db(), "DELETE FROM bso WHERE userid = ? AND collection = ?");
       bsos.bind_int(1, static_cast<std::int64_t>(user_id));
       bsos.bind_int(2, collection_id);
       bsos.execute();
       affected += sqlite3_changes(db());
 
-      Statement metadata(db(), "DELETE FROM user_collections WHERE userid = ? AND collection = ?");
+      StorageStatement metadata(db(), "DELETE FROM user_collections WHERE userid = ? AND collection = ?");
       metadata.bind_int(1, static_cast<std::int64_t>(user_id));
       metadata.bind_int(2, collection_id);
       metadata.execute();
       affected += sqlite3_changes(db());
 
       if (affected == 0) {
-        throw DbFailure(DbError::collection_not_found());
+        throw StorageDbFailure(DbError::collection_not_found());
       }
       erect_tombstone(user_id);
       return get_storage_timestamp_inner(user_id);
@@ -454,9 +453,9 @@ public:
     return guard([&]() -> std::expected<SyncTimestamp, DbError> {
       const std::int64_t collection_id = require_collection_id(collection);
       if (!ids.empty()) {
-        Statement statement(db(), "DELETE FROM bso WHERE userid = ? AND collection = ? "
-                                  "AND id IN (" +
-                                      in_placeholders(ids.size()) + ")");
+        StorageStatement statement(db(), "DELETE FROM bso WHERE userid = ? AND collection = ? "
+                                         "AND id IN (" +
+                                             in_placeholders(ids.size()) + ")");
         statement.bind_int(1, static_cast<std::int64_t>(user_id));
         statement.bind_int(2, collection_id);
         int index = 3;
@@ -488,7 +487,7 @@ public:
       sql += order_clause(params.sort);
       sql += " LIMIT ? OFFSET ?";
 
-      Statement statement(db(), sql);
+      StorageStatement statement(db(), sql);
       int index = 1;
       statement.bind_int(index++, static_cast<std::int64_t>(params.user_id));
       statement.bind_int(index++, collection_id);
@@ -531,8 +530,8 @@ public:
                                                      const std::string &id) override {
     return guard([&]() -> std::expected<std::optional<Bso>, DbError> {
       const std::int64_t collection_id = require_collection_id(collection);
-      Statement statement(db(), "SELECT id, modified, payload, sortindex, ttl FROM bso "
-                                "WHERE userid = ? AND collection = ? AND id = ? AND ttl > ?");
+      StorageStatement statement(db(), "SELECT id, modified, payload, sortindex, ttl FROM bso "
+                                       "WHERE userid = ? AND collection = ? AND id = ? AND ttl > ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, collection_id);
       statement.bind_text(3, id);
@@ -542,7 +541,7 @@ public:
       }
       auto modified = SyncTimestamp::from_i64(statement.column_int64(1));
       if (!modified.has_value()) {
-        throw DbFailure(DbError::internal(modified.error()));
+        throw StorageDbFailure(DbError::internal(modified.error()));
       }
       Bso bso;
       bso.id = statement.column_text(0);
@@ -560,8 +559,8 @@ public:
                                                           const std::string &id) override {
     return guard([&]() -> std::expected<SyncTimestamp, DbError> {
       const std::int64_t collection_id = require_collection_id(collection);
-      Statement statement(db(), "SELECT modified FROM bso "
-                                "WHERE userid = ? AND collection = ? AND id = ?");
+      StorageStatement statement(db(), "SELECT modified FROM bso "
+                                       "WHERE userid = ? AND collection = ? AND id = ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, collection_id);
       statement.bind_text(3, id);
@@ -570,7 +569,7 @@ public:
       }
       auto modified = SyncTimestamp::from_i64(statement.column_int64(0));
       if (!modified.has_value()) {
-        throw DbFailure(DbError::internal(modified.error()));
+        throw StorageDbFailure(DbError::internal(modified.error()));
       }
       return *modified;
     });
@@ -604,15 +603,15 @@ public:
                                                    const std::string &id) override {
     return guard([&]() -> std::expected<SyncTimestamp, DbError> {
       const std::int64_t collection_id = require_collection_id(collection);
-      Statement statement(db(), "DELETE FROM bso WHERE userid = ? AND collection = ? "
-                                "AND id = ? AND ttl > ?");
+      StorageStatement statement(db(), "DELETE FROM bso WHERE userid = ? AND collection = ? "
+                                       "AND id = ? AND ttl > ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, collection_id);
       statement.bind_text(3, id);
       statement.bind_int(4, m_timestamp.as_i64());
       statement.execute();
       if (sqlite3_changes(db()) == 0) {
-        throw DbFailure(DbError::bso_not_found());
+        throw StorageDbFailure(DbError::bso_not_found());
       }
       update_collection(user_id, collection_id, collection);
       return m_timestamp;
@@ -627,20 +626,20 @@ public:
       bool inserted = false;
       for (int attempt = 0; attempt < 5; ++attempt) {
         try {
-          Statement statement(db(), "INSERT INTO batch_uploads(batch, userid, collection) "
-                                    "VALUES(?, ?, ?)");
+          StorageStatement statement(db(), "INSERT INTO batch_uploads(batch, userid, collection) "
+                                           "VALUES(?, ?, ?)");
           statement.bind_int(1, batch_id);
           statement.bind_int(2, static_cast<std::int64_t>(user_id));
           statement.bind_int(3, collection_id);
           statement.execute();
           inserted = true;
           break;
-        } catch (const SqliteConstraint &) {
+        } catch (const StorageSqliteConstraint &) {
           ++batch_id;
         }
       }
       if (!inserted) {
-        throw DbFailure(DbError::conflict());
+        throw StorageDbFailure(DbError::conflict());
       }
 
       CreateBatchResult batch{
@@ -660,8 +659,8 @@ public:
         return false;
       }
       const std::int64_t collection_id = require_collection_id(collection);
-      Statement statement(db(), "SELECT 1 FROM batch_uploads "
-                                "WHERE batch = ? AND userid = ? AND collection = ?");
+      StorageStatement statement(db(), "SELECT 1 FROM batch_uploads "
+                                       "WHERE batch = ? AND userid = ? AND collection = ?");
       statement.bind_int(1, decoded);
       statement.bind_int(2, static_cast<std::int64_t>(user_id));
       statement.bind_int(3, collection_id);
@@ -674,7 +673,7 @@ public:
                                                const std::vector<PostBso> &bsos) override {
     return guard([&]() -> std::expected<void, DbError> {
       if (!validate_batch_inner(user_id, collection, batch.id)) {
-        throw DbFailure(DbError::batch_not_found());
+        throw StorageDbFailure(DbError::batch_not_found());
       }
       CreateBatchResult updated = batch;
       updated.size = check_quota(user_id, collection);
@@ -700,8 +699,8 @@ public:
       const std::int64_t collection_id = require_collection_id(collection);
       const std::int64_t now = m_timestamp.as_i64();
 
-      Statement select(db(), "SELECT id, sortindex, payload, ttl_offset FROM batch_upload_items "
-                             "WHERE batch = ? AND userid = ?");
+      StorageStatement select(db(), "SELECT id, sortindex, payload, ttl_offset FROM batch_upload_items "
+                                    "WHERE batch = ? AND userid = ?");
       select.bind_int(1, decoded);
       select.bind_int(2, static_cast<std::int64_t>(user_id));
 
@@ -728,13 +727,13 @@ public:
         const bool touch_modified = has_payload || has_sortindex;
         const std::int64_t ttl = has_ttl ? now + *item.ttl_offset * 1000 : kMaxTtl * 1000;
 
-        Statement statement(db(), "INSERT INTO bso(userid, collection, id, sortindex, payload, "
-                                  "modified, ttl) VALUES(?, ?, ?, ?, ?, ?, ?) "
-                                  "ON CONFLICT(userid, collection, id) DO UPDATE SET "
-                                  "sortindex = CASE WHEN ? THEN excluded.sortindex ELSE bso.sortindex END, "
-                                  "payload = CASE WHEN ? THEN excluded.payload ELSE bso.payload END, "
-                                  "ttl = CASE WHEN ? THEN excluded.ttl ELSE bso.ttl END, "
-                                  "modified = CASE WHEN ? THEN excluded.modified ELSE bso.modified END");
+        StorageStatement statement(db(), "INSERT INTO bso(userid, collection, id, sortindex, payload, "
+                                         "modified, ttl) VALUES(?, ?, ?, ?, ?, ?, ?) "
+                                         "ON CONFLICT(userid, collection, id) DO UPDATE SET "
+                                         "sortindex = CASE WHEN ? THEN excluded.sortindex ELSE bso.sortindex END, "
+                                         "payload = CASE WHEN ? THEN excluded.payload ELSE bso.payload END, "
+                                         "ttl = CASE WHEN ? THEN excluded.ttl ELSE bso.ttl END, "
+                                         "modified = CASE WHEN ? THEN excluded.modified ELSE bso.modified END");
         statement.bind_int(1, static_cast<std::int64_t>(user_id));
         statement.bind_int(2, collection_id);
         statement.bind_text(3, item.id);
@@ -767,7 +766,7 @@ public:
 
   std::expected<bool, DbError> check() override {
     return guard([&]() -> std::expected<bool, DbError> {
-      Statement statement(db(), "SELECT 1");
+      StorageStatement statement(db(), "SELECT 1");
       return statement.next();
     });
   }
@@ -782,10 +781,10 @@ private:
   [[nodiscard]] sqlite3 *db() { return m_connection.db; }
 
   std::int64_t require_collection_id(const std::string &name) {
-    Statement statement(db(), "SELECT id FROM collections WHERE name = ?");
+    StorageStatement statement(db(), "SELECT id FROM collections WHERE name = ?");
     statement.bind_text(1, name);
     if (!statement.next()) {
-      throw DbFailure(DbError::collection_not_found());
+      throw StorageDbFailure(DbError::collection_not_found());
     }
     return statement.column_int64(0);
   }
@@ -793,28 +792,28 @@ private:
   std::int64_t get_or_create_collection_id(const std::string &name) {
     try {
       return require_collection_id(name);
-    } catch (const DbFailure &failure) {
+    } catch (const StorageDbFailure &failure) {
       if (!failure.error().is_collection_not_found()) {
         throw;
       }
     }
     if (!write_transaction_) {
-      throw DbFailure(DbError::internal("Can't escalate read-lock to write-lock"));
+      throw StorageDbFailure(DbError::internal("Can't escalate read-lock to write-lock"));
     }
-    Statement insert(db(), "INSERT INTO collections(name) VALUES(?)");
+    StorageStatement insert(db(), "INSERT INTO collections(name) VALUES(?)");
     insert.bind_text(1, name);
     insert.execute();
     const std::int64_t id = sqlite3_last_insert_rowid(db());
     if (id < kFirstCustomCollectionId) {
-      throw DbFailure(DbError::internal("create_collection id below reserved range"));
+      throw StorageDbFailure(DbError::internal("create_collection id below reserved range"));
     }
     return id;
   }
 
   void erect_tombstone(std::uint64_t user_id) {
-    Statement statement(db(), "INSERT INTO user_collections(userid, collection, last_modified) "
-                              "VALUES(?, ?, ?) ON CONFLICT(userid, collection) DO UPDATE SET "
-                              "last_modified = excluded.last_modified");
+    StorageStatement statement(db(), "INSERT INTO user_collections(userid, collection, last_modified) "
+                                     "VALUES(?, ?, ?) ON CONFLICT(userid, collection) DO UPDATE SET "
+                                     "last_modified = excluded.last_modified");
     statement.bind_int(1, static_cast<std::int64_t>(user_id));
     statement.bind_int(2, kTombstoneCollection);
     statement.bind_int(3, m_timestamp.as_i64());
@@ -828,16 +827,16 @@ private:
     const QuotaUsage usage = quota_usage_inner(user_id);
     if (usage.total_bytes >= m_quota.limit) {
       if (m_quota.enforced) {
-        throw DbFailure(DbError::quota());
+        throw StorageDbFailure(DbError::quota());
       }
     }
     return static_cast<std::size_t>(usage.total_bytes);
   }
 
   QuotaUsage quota_usage_inner(std::uint64_t user_id) {
-    Statement statement(db(), "SELECT COALESCE(SUM(COALESCE(total_bytes, 0)), 0), "
-                              "COALESCE(SUM(COALESCE(\"count\", 0)), 0) "
-                              "FROM user_collections WHERE userid = ?");
+    StorageStatement statement(db(), "SELECT COALESCE(SUM(COALESCE(total_bytes, 0)), 0), "
+                                     "COALESCE(SUM(COALESCE(\"count\", 0)), 0) "
+                                     "FROM user_collections WHERE userid = ?");
     statement.bind_int(1, static_cast<std::int64_t>(user_id));
     if (!statement.next()) {
       return QuotaUsage{};
@@ -849,15 +848,15 @@ private:
   }
 
   SyncTimestamp get_storage_timestamp_inner(std::uint64_t user_id) {
-    Statement statement(db(), "SELECT COALESCE(MAX(last_modified), 0) "
-                              "FROM user_collections WHERE userid = ?");
+    StorageStatement statement(db(), "SELECT COALESCE(MAX(last_modified), 0) "
+                                     "FROM user_collections WHERE userid = ?");
     statement.bind_int(1, static_cast<std::int64_t>(user_id));
     if (!statement.next()) {
       return SyncTimestamp::zero();
     }
     auto modified = SyncTimestamp::from_i64(statement.column_int64(0));
     if (!modified.has_value()) {
-      throw DbFailure(DbError::internal(modified.error()));
+      throw StorageDbFailure(DbError::internal(modified.error()));
     }
     return *modified;
   }
@@ -865,8 +864,8 @@ private:
   void update_collection(std::uint64_t user_id, std::int64_t collection_id, const std::string & /*collection*/) {
     QuotaUsage usage{};
     if (m_quota.enabled) {
-      Statement statement(db(), "SELECT COALESCE(SUM(LENGTH(payload)), 0), COUNT(*) "
-                                "FROM bso WHERE userid = ? AND collection = ? AND ttl > ?");
+      StorageStatement statement(db(), "SELECT COALESCE(SUM(LENGTH(payload)), 0), COUNT(*) "
+                                       "FROM bso WHERE userid = ? AND collection = ? AND ttl > ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, collection_id);
       statement.bind_int(3, m_timestamp.as_i64());
@@ -876,11 +875,11 @@ private:
       }
     }
 
-    Statement statement(db(), "INSERT INTO user_collections(userid, collection, last_modified, "
-                              "total_bytes, \"count\") VALUES(?, ?, ?, ?, ?) "
-                              "ON CONFLICT(userid, collection) DO UPDATE SET "
-                              "last_modified = excluded.last_modified, "
-                              "total_bytes = excluded.total_bytes, \"count\" = excluded.\"count\"");
+    StorageStatement statement(db(), "INSERT INTO user_collections(userid, collection, last_modified, "
+                                     "total_bytes, \"count\") VALUES(?, ?, ?, ?, ?) "
+                                     "ON CONFLICT(userid, collection) DO UPDATE SET "
+                                     "last_modified = excluded.last_modified, "
+                                     "total_bytes = excluded.total_bytes, \"count\" = excluded.\"count\"");
     statement.bind_int(1, static_cast<std::int64_t>(user_id));
     statement.bind_int(2, collection_id);
     statement.bind_int(3, m_timestamp.as_i64());
@@ -895,7 +894,7 @@ private:
       const QuotaUsage usage = quota_usage_inner(params.user_id);
       if (usage.total_bytes >= m_quota.limit) {
         if (m_quota.enforced) {
-          throw DbFailure(DbError::quota());
+          throw StorageDbFailure(DbError::quota());
         }
       }
     }
@@ -908,13 +907,13 @@ private:
         params.ttl.value_or(static_cast<std::uint32_t>(kDefaultBsoTtl)) * static_cast<std::int64_t>(1000);
     const std::int64_t expiry = m_timestamp.as_i64() + ttl;
 
-    Statement statement(db(), "INSERT INTO bso(userid, collection, id, sortindex, payload, modified, ttl) "
-                              "VALUES(?, ?, ?, ?, ?, ?, ?) "
-                              "ON CONFLICT(userid, collection, id) DO UPDATE SET "
-                              "sortindex = CASE WHEN ? THEN excluded.sortindex ELSE bso.sortindex END, "
-                              "payload = CASE WHEN ? THEN excluded.payload ELSE bso.payload END, "
-                              "ttl = CASE WHEN ? THEN excluded.ttl ELSE bso.ttl END, "
-                              "modified = CASE WHEN ? THEN excluded.modified ELSE bso.modified END");
+    StorageStatement statement(db(), "INSERT INTO bso(userid, collection, id, sortindex, payload, modified, ttl) "
+                                     "VALUES(?, ?, ?, ?, ?, ?, ?) "
+                                     "ON CONFLICT(userid, collection, id) DO UPDATE SET "
+                                     "sortindex = CASE WHEN ? THEN excluded.sortindex ELSE bso.sortindex END, "
+                                     "payload = CASE WHEN ? THEN excluded.payload ELSE bso.payload END, "
+                                     "ttl = CASE WHEN ? THEN excluded.ttl ELSE bso.ttl END, "
+                                     "modified = CASE WHEN ? THEN excluded.modified ELSE bso.modified END");
     statement.bind_int(1, static_cast<std::int64_t>(params.user_id));
     statement.bind_int(2, collection_id);
     statement.bind_text(3, params.id);
@@ -958,7 +957,7 @@ private:
     }
   }
 
-  int apply_filters(Statement &statement, int index, const std::vector<BindValue> &bindings) {
+  int apply_filters(StorageStatement &statement, int index, const std::vector<BindValue> &bindings) {
     for (const auto &binding : bindings) {
       if (binding.type == BindValue::Type::Int) {
         statement.bind_int(index++, binding.int_value);
@@ -995,7 +994,7 @@ private:
     sql += order_clause(params.sort);
     sql += " LIMIT ? OFFSET ?";
 
-    Statement statement(db(), sql);
+    StorageStatement statement(db(), sql);
     int index = 1;
     statement.bind_int(index++, static_cast<std::int64_t>(params.user_id));
     statement.bind_int(index++, collection_id);
@@ -1008,7 +1007,7 @@ private:
     while (statement.next()) {
       auto modified = SyncTimestamp::from_i64(statement.column_int64(1));
       if (!modified.has_value()) {
-        throw DbFailure(DbError::internal(modified.error()));
+        throw StorageDbFailure(DbError::internal(modified.error()));
       }
       Bso bso;
       bso.id = statement.column_text(0);
@@ -1052,8 +1051,8 @@ private:
       return false;
     }
     const std::int64_t collection_id = require_collection_id(collection);
-    Statement statement(db(), "SELECT 1 FROM batch_uploads "
-                              "WHERE batch = ? AND userid = ? AND collection = ?");
+    StorageStatement statement(db(), "SELECT 1 FROM batch_uploads "
+                                     "WHERE batch = ? AND userid = ? AND collection = ?");
     statement.bind_int(1, decoded);
     statement.bind_int(2, static_cast<std::int64_t>(user_id));
     statement.bind_int(3, collection_id);
@@ -1079,7 +1078,7 @@ private:
       if (!incoming_ids.empty()) {
         sql += " AND id NOT IN (" + in_placeholders(incoming_ids.size()) + ")";
       }
-      Statement pending(db(), sql);
+      StorageStatement pending(db(), sql);
       int index = 1;
       pending.bind_int(index++, batch_id);
       pending.bind_int(index++, static_cast<std::int64_t>(user_id));
@@ -1094,17 +1093,17 @@ private:
       const std::size_t projected = *batch.size + pending_size + running_size;
       if (projected >= m_quota.limit) {
         if (m_quota.enforced) {
-          throw DbFailure(DbError::quota());
+          throw StorageDbFailure(DbError::quota());
         }
       }
     }
 
     for (const auto &bso : bsos) {
-      Statement statement(db(), "INSERT INTO batch_upload_items(batch, userid, id, sortindex, payload, "
-                                "ttl_offset) VALUES(?, ?, ?, ?, ?, ?) "
-                                "ON CONFLICT(batch, userid, id) DO UPDATE SET "
-                                "sortindex = excluded.sortindex, payload = excluded.payload, "
-                                "ttl_offset = excluded.ttl_offset");
+      StorageStatement statement(db(), "INSERT INTO batch_upload_items(batch, userid, id, sortindex, payload, "
+                                       "ttl_offset) VALUES(?, ?, ?, ?, ?, ?) "
+                                       "ON CONFLICT(batch, userid, id) DO UPDATE SET "
+                                       "sortindex = excluded.sortindex, payload = excluded.payload, "
+                                       "ttl_offset = excluded.ttl_offset");
       statement.bind_int(1, batch_id);
       statement.bind_int(2, static_cast<std::int64_t>(user_id));
       statement.bind_text(3, bso.id);
@@ -1116,27 +1115,27 @@ private:
   }
 
   void delete_batch_inner(std::uint64_t user_id, std::int64_t collection_id, std::int64_t batch_id) {
-    Statement uploads(db(), "DELETE FROM batch_uploads WHERE batch = ? AND userid = ? "
-                            "AND collection = ?");
+    StorageStatement uploads(db(), "DELETE FROM batch_uploads WHERE batch = ? AND userid = ? "
+                                   "AND collection = ?");
     uploads.bind_int(1, batch_id);
     uploads.bind_int(2, static_cast<std::int64_t>(user_id));
     uploads.bind_int(3, collection_id);
     uploads.execute();
 
-    Statement items(db(), "DELETE FROM batch_upload_items WHERE batch = ? AND userid = ?");
+    StorageStatement items(db(), "DELETE FROM batch_upload_items WHERE batch = ? AND userid = ?");
     items.bind_int(1, batch_id);
     items.bind_int(2, static_cast<std::int64_t>(user_id));
     items.execute();
   }
 
-  Connection m_connection;
+  StorageConnection m_connection;
   QuotaConfig m_quota;
   SyncTimestamp m_timestamp;
   bool in_transaction_ = false;
   bool write_transaction_ = false;
 };
 
-const char *kSchema = R"SQL(
+static const char *kSchema = R"SQL(
 CREATE TABLE IF NOT EXISTS collections (
     id   INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT UNIQUE NOT NULL
@@ -1183,15 +1182,13 @@ INSERT OR IGNORE INTO collections (id, name) VALUES
     (13, 'creditcards'), (100, '');
 )SQL";
 
-} // namespace
-
 SqliteStorageDb::SqliteStorageDb(std::string path, QuotaConfig quota) : m_path(std::move(path)), m_quota(quota) {}
 
 SqliteStorageDb::~SqliteStorageDb() = default;
 
 std::expected<void, DbError> SqliteStorageDb::initialize() {
   return guard([&]() -> std::expected<void, DbError> {
-    Connection connection = open_connection(m_path, true);
+    StorageConnection connection = open_connection(m_path, true);
     exec(connection.db, "PRAGMA journal_mode = WAL");
     exec(connection.db, "PRAGMA synchronous = NORMAL");
     exec(connection.db, kSchema);
@@ -1199,12 +1196,12 @@ std::expected<void, DbError> SqliteStorageDb::initialize() {
   });
 }
 
-std::unique_ptr<DbSession> SqliteStorageDb::open_session() { return std::make_unique<SqliteSession>(m_path, m_quota); }
+std::unique_ptr<DbSession> SqliteStorageDb::open_session() { return std::make_unique<StorageSession>(m_path, m_quota); }
 
 bool SqliteStorageDb::healthy() {
   try {
-    Connection connection = open_connection(m_path, false);
-    Statement statement(connection.db, "SELECT 1");
+    StorageConnection connection = open_connection(m_path, false);
+    StorageStatement statement(connection.db, "SELECT 1");
     return statement.next();
   } catch (const std::exception &) {
     return false;

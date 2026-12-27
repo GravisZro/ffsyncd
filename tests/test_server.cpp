@@ -11,16 +11,12 @@
 
 using namespace ffsync;
 
-namespace {
-
-std::string unique_path(std::string_view prefix, std::string_view suffix) {
+static std::string unique_path(std::string_view prefix, std::string_view suffix) {
   static std::uint64_t counter = 0;
   const auto name =
       std::string(prefix) + "-" + std::to_string(::getpid()) + "-" + std::to_string(++counter) + std::string(suffix);
   return (std::filesystem::temp_directory_path() / name).string();
 }
-
-} // namespace
 
 SYNC_TEST(server, initializes_and_binds) {
   Settings settings;

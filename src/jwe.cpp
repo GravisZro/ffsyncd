@@ -21,7 +21,6 @@
 #include "crypto.hpp"
 
 namespace ffsync::jwe {
-namespace {
 
 using PkeyPtr = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
 using PkeyCtxPtr = std::unique_ptr<EVP_PKEY_CTX, decltype(&EVP_PKEY_CTX_free)>;
@@ -30,17 +29,17 @@ using BldPtr = std::unique_ptr<OSSL_PARAM_BLD, decltype(&OSSL_PARAM_BLD_free)>;
 using ParamPtr = std::unique_ptr<OSSL_PARAM, decltype(&OSSL_PARAM_free)>;
 using BnPtr = std::unique_ptr<BIGNUM, decltype(&BN_free)>;
 
-constexpr std::string_view kCurve = "P-256";
-constexpr std::string_view kGroup = "prime256v1";
-constexpr std::size_t kIvLength = 12;
-constexpr std::size_t kTagLength = 16;
+static constexpr std::string_view kCurve = "P-256";
+static constexpr std::string_view kGroup = "prime256v1";
+static constexpr std::size_t kIvLength = 12;
+static constexpr std::size_t kTagLength = 16;
 
-struct PublicKey {
+struct JwePublicKey {
   crypto::Bytes x;
   crypto::Bytes y;
 };
 
-std::expected<crypto::Bytes, std::string> decode_b64(std::string_view text, std::string_view what) {
+static std::expected<crypto::Bytes, std::string> decode_b64(std::string_view text, std::string_view what) {
   auto decoded = codec::base64_decode(text);
   if (!decoded.has_value()) {
     return std::unexpected("invalid base64 in " + std::string(what));
@@ -48,7 +47,7 @@ std::expected<crypto::Bytes, std::string> decode_b64(std::string_view text, std:
   return *decoded;
 }
 
-std::expected<PublicKey, std::string> parse_public_jwk(std::string_view json) {
+static std::expected<JwePublicKey, std::string> parse_public_jwk(std::string_view json) {
   const auto document = nlohmann::json::parse(json, nullptr, false);
   if (document.is_discarded() || !document.is_object()) {
     return std::unexpected("invalid JWK");
@@ -70,10 +69,10 @@ std::expected<PublicKey, std::string> parse_public_jwk(std::string_view json) {
   if (x->size() != 32 || y->size() != 32) {
     return std::unexpected("invalid P-256 coordinate length");
   }
-  return PublicKey{.x = std::move(*x), .y = std::move(*y)};
+  return JwePublicKey{.x = std::move(*x), .y = std::move(*y)};
 }
 
-std::expected<PkeyPtr, std::string> import_public_key(const PublicKey &key) {
+static std::expected<PkeyPtr, std::string> import_public_key(const JwePublicKey &key) {
   std::array<unsigned char, 65> point{};
   point[0] = 0x04;
   std::memcpy(point.data() + 1, key.x.data(), 32);
@@ -104,7 +103,7 @@ std::expected<PkeyPtr, std::string> import_public_key(const PublicKey &key) {
   return PkeyPtr(raw, &EVP_PKEY_free);
 }
 
-std::expected<crypto::Bytes, std::string> derive_key(EVP_PKEY *private_key, EVP_PKEY *peer_key) {
+static std::expected<crypto::Bytes, std::string> derive_key(EVP_PKEY *private_key, EVP_PKEY *peer_key) {
   PkeyCtxPtr context(EVP_PKEY_CTX_new(private_key, nullptr), &EVP_PKEY_CTX_free);
   if (!context || EVP_PKEY_derive_init(context.get()) != 1 || EVP_PKEY_derive_set_peer(context.get(), peer_key) != 1) {
     return std::unexpected("ECDH setup failed");
@@ -140,9 +139,10 @@ std::expected<crypto::Bytes, std::string> derive_key(EVP_PKEY *private_key, EVP_
   return crypto::sha256(input);
 }
 
-std::expected<crypto::Bytes, std::string> aes_gcm_encrypt(std::span<const std::byte> key, std::span<const std::byte> iv,
-                                                          std::span<const std::byte> aad, std::string_view plaintext,
-                                                          crypto::Bytes &tag) {
+static std::expected<crypto::Bytes, std::string> aes_gcm_encrypt(std::span<const std::byte> key,
+                                                                 std::span<const std::byte> iv,
+                                                                 std::span<const std::byte> aad,
+                                                                 std::string_view plaintext, crypto::Bytes &tag) {
   CipherCtxPtr context(EVP_CIPHER_CTX_new(), &EVP_CIPHER_CTX_free);
   if (!context || EVP_EncryptInit_ex(context.get(), EVP_aes_256_gcm(), nullptr, nullptr, nullptr) != 1 ||
       EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(iv.size()), nullptr) != 1 ||
@@ -178,10 +178,9 @@ std::expected<crypto::Bytes, std::string> aes_gcm_encrypt(std::span<const std::b
   return ciphertext;
 }
 
-std::expected<std::string, std::string> aes_gcm_decrypt(std::span<const std::byte> key, std::span<const std::byte> iv,
-                                                        std::span<const std::byte> aad,
-                                                        std::span<const std::byte> ciphertext,
-                                                        std::span<const std::byte> tag) {
+static std::expected<std::string, std::string>
+aes_gcm_decrypt(std::span<const std::byte> key, std::span<const std::byte> iv, std::span<const std::byte> aad,
+                std::span<const std::byte> ciphertext, std::span<const std::byte> tag) {
   CipherCtxPtr context(EVP_CIPHER_CTX_new(), &EVP_CIPHER_CTX_free);
   if (!context || EVP_DecryptInit_ex(context.get(), EVP_aes_256_gcm(), nullptr, nullptr, nullptr) != 1 ||
       EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(iv.size()), nullptr) != 1 ||
@@ -214,15 +213,13 @@ std::expected<std::string, std::string> aes_gcm_decrypt(std::span<const std::byt
   return plaintext;
 }
 
-std::string make_public_jwk_json(std::span<const std::byte> x, std::span<const std::byte> y) {
+static std::string make_public_jwk_json(std::span<const std::byte> x, std::span<const std::byte> y) {
   return nlohmann::json{{"crv", std::string(kCurve)},
                         {"kty", "EC"},
                         {"x", codec::base64url_encode_nopad(x)},
                         {"y", codec::base64url_encode_nopad(y)}}
       .dump();
 }
-
-} // namespace
 
 std::expected<KeyPairJwks, std::string> generate_keypair() {
   EVP_PKEY *raw = EVP_PKEY_Q_keygen(nullptr, nullptr, "EC", std::string(kCurve).c_str());

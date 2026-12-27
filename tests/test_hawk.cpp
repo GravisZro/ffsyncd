@@ -10,12 +10,11 @@
 
 using namespace ffsync;
 
-namespace {
+static constexpr std::int64_t kNow = 1'700'000'000;
 
-constexpr std::int64_t kNow = 1'700'000'000;
-
-std::string make_header(std::string_view id, std::string_view key, std::string_view method, std::string_view host,
-                        std::uint16_t port, std::string_view resource, std::string_view ts = "1700000000") {
+static std::string make_header(std::string_view id, std::string_view key, std::string_view method,
+                               std::string_view host, std::uint16_t port, std::string_view resource,
+                               std::string_view ts = "1700000000") {
   std::string normalized = "hawk.1.header\n";
   normalized += ts;
   normalized += "\nnonce1\n";
@@ -44,8 +43,6 @@ hawk::MakeTokenPlaintext plaintext(std::uint64_t expires = 2'000'000'000) {
       .tokenserver_origin = "rust",
   };
 }
-
-} // namespace
 
 SYNC_TEST(hawk, token_roundtrip_and_request_auth) {
   const std::string master = "secret0";

@@ -12,9 +12,7 @@
 
 using namespace ffsync;
 
-namespace {
-
-std::string unique_path() {
+static std::string unique_path() {
   static std::uint64_t counter = 0;
   const auto name = "ffsync-test-" + std::to_string(::getpid()) + "-" + std::to_string(++counter) + ".sqlite";
   return (std::filesystem::temp_directory_path() / name).string();
@@ -37,12 +35,12 @@ struct TempDb {
   }
 };
 
-void begin_write(DbSession &session) {
+static void begin_write(DbSession &session) {
   auto begun = session.begin(true);
   CHECK(begun.has_value());
 }
 
-void begin_read(DbSession &session) {
+static void begin_read(DbSession &session) {
   auto begun = session.begin(false);
   CHECK(begun.has_value());
 }
@@ -60,8 +58,6 @@ PutBsoParams make_bso(std::uint64_t user_id, std::string id, std::optional<std::
       .ttl = ttl,
   };
 }
-
-} // namespace
 
 SYNC_TEST(sqlite_db, initialize_and_check) {
   TempDb fixture;

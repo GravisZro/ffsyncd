@@ -11,11 +11,10 @@
 #include <string_view>
 
 namespace ffsync {
-namespace {
 
-std::string errno_message(std::string_view operation) { return std::string(operation) + ": " + std::strerror(errno); }
-
-} // namespace
+static std::string errno_message(std::string_view operation) {
+  return std::string(operation) + ": " + std::strerror(errno);
+}
 
 std::expected<void, std::string> daemonize() {
   pid_t pid = ::fork();

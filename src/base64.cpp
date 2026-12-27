@@ -6,12 +6,11 @@
 #include <cstdint>
 
 namespace ffsync::codec {
-namespace {
 
-constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-constexpr std::string_view kUrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+static constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static constexpr std::string_view kUrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-constexpr std::array<std::int8_t, 256> make_decode_table() {
+static constexpr std::array<std::int8_t, 256> make_decode_table() {
   std::array<std::int8_t, 256> table{};
   for (std::size_t i = 0; i < table.size(); ++i) {
     table[i] = -1;
@@ -25,9 +24,9 @@ constexpr std::array<std::int8_t, 256> make_decode_table() {
   return table;
 }
 
-constexpr std::array<std::int8_t, 256> kDecodeTable = make_decode_table();
+static constexpr std::array<std::int8_t, 256> kDecodeTable = make_decode_table();
 
-std::string encode_with(std::span<const std::byte> data, std::string_view alphabet) {
+static std::string encode_with(std::span<const std::byte> data, std::string_view alphabet) {
   std::string out;
   out.reserve(((data.size() + 2) / 3) * 4);
 
@@ -63,8 +62,6 @@ std::string encode_with(std::span<const std::byte> data, std::string_view alphab
 
   return out;
 }
-
-} // namespace
 
 std::string base64_encode(std::span<const std::byte> data) { return encode_with(data, kAlphabet); }
 

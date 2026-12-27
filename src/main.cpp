@@ -15,13 +15,9 @@
 #include "server.hpp"
 #include "settings.hpp"
 
-namespace {
+static volatile std::sig_atomic_t g_stop = 0;
 
-volatile std::sig_atomic_t g_stop = 0;
-
-void handle_signal(int /*signal*/) { g_stop = 1; }
-
-} // namespace
+static void handle_signal(int /*signal*/) { g_stop = 1; }
 
 int main(int argc, char *argv[]) {
   auto options = ffsync::parse_cli(argc, argv);

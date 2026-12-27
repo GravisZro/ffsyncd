@@ -19,27 +19,26 @@
 #include "hawk.hpp"
 
 namespace ffsync {
-namespace {
 
-constexpr double kOneKilobyte = 1024.0;
-constexpr std::int32_t kMaxSortindex = 999'999'999;
-constexpr std::int32_t kMinSortindex = -999'999'999;
-constexpr std::uint32_t kMaxTtl = 999'999'999;
-constexpr std::size_t kMaxIdLength = 64;
-constexpr std::size_t kMaxCollectionLength = 32;
-constexpr std::size_t kMaxIdsPerRequest = 100;
-constexpr std::int64_t kHawkLeewaySeconds = 52LL * 7 * 24 * 60 * 60;
+static constexpr double kOneKilobyte = 1024.0;
+static constexpr std::int32_t kMaxSortindex = 999'999'999;
+static constexpr std::int32_t kMinSortindex = -999'999'999;
+static constexpr std::uint32_t kMaxTtl = 999'999'999;
+static constexpr std::size_t kMaxIdLength = 64;
+static constexpr std::size_t kMaxCollectionLength = 32;
+static constexpr std::size_t kMaxIdsPerRequest = 100;
+static constexpr std::int64_t kHawkLeewaySeconds = 52LL * 7 * 24 * 60 * 60;
 
-std::int64_t now_seconds() {
+static std::int64_t now_seconds() {
   return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-std::string host_without_port(std::string_view host) {
+static std::string host_without_port(std::string_view host) {
   const auto colon = host.rfind(':');
   return colon == std::string_view::npos ? std::string(host) : std::string(host.substr(0, colon));
 }
 
-std::optional<std::uint16_t> port_from_host(std::string_view host) {
+static std::optional<std::uint16_t> port_from_host(std::string_view host) {
   const auto colon = host.rfind(':');
   if (colon == std::string_view::npos) {
     return 80;
@@ -53,21 +52,21 @@ std::optional<std::uint16_t> port_from_host(std::string_view host) {
   return static_cast<std::uint16_t>(port);
 }
 
-std::string to_lower(std::string_view text) {
+static std::string to_lower(std::string_view text) {
   std::string out(text);
   std::transform(out.begin(), out.end(), out.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return out;
 }
 
-bool is_valid_id(std::string_view id) {
+static bool is_valid_id(std::string_view id) {
   if (id.empty() || id.size() > kMaxIdLength) {
     return false;
   }
   return std::all_of(id.begin(), id.end(), [](unsigned char c) { return c >= 0x20 && c <= 0x7E; });
 }
 
-bool is_valid_collection(std::string_view collection) {
+static bool is_valid_collection(std::string_view collection) {
   if (collection.empty() || collection.size() > kMaxCollectionLength) {
     return false;
   }
@@ -77,7 +76,7 @@ bool is_valid_collection(std::string_view collection) {
   });
 }
 
-std::expected<std::string, ApiError> decode_segment(std::string_view segment) {
+static std::expected<std::string, ApiError> decode_segment(std::string_view segment) {
   auto decoded = http::url_decode(segment);
   if (!decoded.has_value()) {
     return std::unexpected(ApiError::validation("Invalid URL encoding"));
@@ -85,7 +84,7 @@ std::expected<std::string, ApiError> decode_segment(std::string_view segment) {
   return *decoded;
 }
 
-http::Response error_response(const ApiError &error) {
+static http::Response error_response(const ApiError &error) {
   auto response = http::Response::json(error.status(), error.to_json());
   if (error.is_conflict()) {
     response.set_header("Retry-After", "10");
@@ -96,11 +95,11 @@ http::Response error_response(const ApiError &error) {
   return response;
 }
 
-http::Response not_found_sync() { return http::Response::json(404, static_cast<int>(WeaveCode::Unknown)); }
+static http::Response not_found_sync() { return http::Response::json(404, static_cast<int>(WeaveCode::Unknown)); }
 
-nlohmann::json timestamp_json(SyncTimestamp timestamp) { return timestamp.as_seconds(); }
+static nlohmann::json timestamp_json(SyncTimestamp timestamp) { return timestamp.as_seconds(); }
 
-nlohmann::json bso_json(const Bso &bso) {
+static nlohmann::json bso_json(const Bso &bso) {
   nlohmann::json document{
       {"id", bso.id},
       {"modified", timestamp_json(bso.modified)},
@@ -112,7 +111,7 @@ nlohmann::json bso_json(const Bso &bso) {
   return document;
 }
 
-std::expected<http::Response, ApiError> db_error(const DbError &error) {
+static std::expected<http::Response, ApiError> db_error(const DbError &error) {
   return std::unexpected(ApiError::from_db(error));
 }
 
@@ -120,8 +119,8 @@ std::expected<http::Response, ApiError> db_error(const DbError &error) {
 // Query and body parsing
 // ---------------------------------------------------------------------------
 
-std::expected<std::optional<std::uint32_t>, ApiError> parse_optional_uint32(const http::Request &request,
-                                                                            std::string_view name) {
+static std::expected<std::optional<std::uint32_t>, ApiError> parse_optional_uint32(const http::Request &request,
+                                                                                   std::string_view name) {
   const auto value = request.query_param(name);
   if (!value.has_value()) {
     return std::optional<std::uint32_t>{};
@@ -134,7 +133,7 @@ std::expected<std::optional<std::uint32_t>, ApiError> parse_optional_uint32(cons
   return std::optional<std::uint32_t>(parsed);
 }
 
-std::expected<Sorting, ApiError> parse_sort(const http::Request &request) {
+static std::expected<Sorting, ApiError> parse_sort(const http::Request &request) {
   const auto value = request.query_param("sort");
   if (!value.has_value() || value->empty()) {
     return Sorting::None;
@@ -151,7 +150,7 @@ std::expected<Sorting, ApiError> parse_sort(const http::Request &request) {
   return std::unexpected(ApiError::validation("Invalid sort order"));
 }
 
-std::expected<std::vector<std::string>, ApiError> parse_ids(const http::Request &request) {
+static std::expected<std::vector<std::string>, ApiError> parse_ids(const http::Request &request) {
   const auto value = request.query_param("ids");
   if (!value.has_value()) {
     return std::vector<std::string>{};
@@ -190,8 +189,8 @@ std::expected<std::vector<std::string>, ApiError> parse_ids(const http::Request 
   return ids;
 }
 
-std::expected<GetBsosParams, ApiError> parse_get_params(const http::Request &request, std::uint64_t user_id,
-                                                        const std::string &collection) {
+static std::expected<GetBsosParams, ApiError> parse_get_params(const http::Request &request, std::uint64_t user_id,
+                                                               const std::string &collection) {
   GetBsosParams params;
   params.user_id = user_id;
   params.collection = collection;
@@ -255,7 +254,7 @@ std::expected<GetBsosParams, ApiError> parse_get_params(const http::Request &req
   return params;
 }
 
-std::expected<std::string, ApiError> content_type(const http::Request &request) {
+static std::expected<std::string, ApiError> content_type(const http::Request &request) {
   const auto header = request.header("content-type");
   if (!header.has_value()) {
     return std::unexpected(ApiError(ApiErrorKind::Validation, 415, WeaveCode::Unknown, "Unreadable Content-Type"));
@@ -274,14 +273,14 @@ std::expected<std::string, ApiError> content_type(const http::Request &request) 
   return value;
 }
 
-struct ParsedBso {
+struct HandlersParsedBso {
   std::string id;
   std::optional<std::int32_t> sortindex;
   std::optional<std::string> payload;
   std::optional<std::uint32_t> ttl;
 };
 
-std::expected<ParsedBso, std::string> parse_bso_object(const nlohmann::json &value, bool require_id) {
+static std::expected<HandlersParsedBso, std::string> parse_bso_object(const nlohmann::json &value, bool require_id) {
   if (!value.is_object()) {
     return std::unexpected("invalid json");
   }
@@ -294,7 +293,7 @@ std::expected<ParsedBso, std::string> parse_bso_object(const nlohmann::json &val
     }
   }
 
-  ParsedBso bso;
+  HandlersParsedBso bso;
   if (value.contains("id")) {
     if (!value["id"].is_string()) {
       return std::unexpected("invalid json");
@@ -336,7 +335,8 @@ std::expected<ParsedBso, std::string> parse_bso_object(const nlohmann::json &val
   return bso;
 }
 
-std::expected<ParsedBso, ApiError> parse_single_bso(const http::Request &request, const ServerLimits &limits) {
+static std::expected<HandlersParsedBso, ApiError> parse_single_bso(const http::Request &request,
+                                                                   const ServerLimits &limits) {
   const auto type = content_type(request);
   if (!type.has_value()) {
     return std::unexpected(type.error());
@@ -358,13 +358,13 @@ std::expected<ParsedBso, ApiError> parse_single_bso(const http::Request &request
   return *bso;
 }
 
-struct ParsedBodies {
+struct HandlersParsedBodies {
   std::vector<PostBso> valid;
   std::map<std::string, std::string> invalid;
 };
 
-std::expected<ParsedBodies, ApiError> parse_collection_bodies(const http::Request &request,
-                                                              const ServerLimits &limits) {
+static std::expected<HandlersParsedBodies, ApiError> parse_collection_bodies(const http::Request &request,
+                                                                             const ServerLimits &limits) {
   const auto type = content_type(request);
   if (!type.has_value()) {
     return std::unexpected(type.error());
@@ -402,7 +402,7 @@ std::expected<ParsedBodies, ApiError> parse_collection_bodies(const http::Reques
     documents = document.get<std::vector<nlohmann::json>>();
   }
 
-  ParsedBodies bodies;
+  HandlersParsedBodies bodies;
   std::set<std::string> seen;
   std::size_t total_payload_size = 0;
   for (const auto &document : documents) {
@@ -448,7 +448,7 @@ std::expected<ParsedBodies, ApiError> parse_collection_bodies(const http::Reques
   return bodies;
 }
 
-bool valid_batch_id(std::string_view id) {
+static bool valid_batch_id(std::string_view id) {
   auto decoded = codec::base64_decode(id);
   if (!decoded.has_value()) {
     return false;
@@ -459,8 +459,6 @@ bool valid_batch_id(std::string_view id) {
   const auto result = std::from_chars(begin, end, value);
   return result.ec == std::errc{} && result.ptr == end;
 }
-
-} // namespace
 
 Application::Application(Settings settings, std::shared_ptr<StorageDb> storage,
                          std::shared_ptr<Authenticator> authenticator, std::shared_ptr<FxaService> fxa)

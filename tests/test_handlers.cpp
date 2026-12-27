@@ -23,18 +23,16 @@
 
 using namespace ffsync;
 
-namespace {
+static constexpr std::uint64_t kAliceUid = 1000;
 
-constexpr std::uint64_t kAliceUid = 1000;
-
-std::string unique_path(std::string_view prefix) {
+static std::string unique_path(std::string_view prefix) {
   static std::uint64_t counter = 0;
   const auto name =
       std::string(prefix) + "-" + std::to_string(::getpid()) + "-" + std::to_string(++counter) + ".sqlite";
   return (std::filesystem::temp_directory_path() / name).string();
 }
 
-std::string basic_header(std::string_view username, std::string_view password) {
+static std::string basic_header(std::string_view username, std::string_view password) {
   const std::string credentials = std::string(username) + ":" + std::string(password);
   const std::span<const std::byte> bytes(reinterpret_cast<const std::byte *>(credentials.data()), credentials.size());
   return "Basic " + codec::base64_encode(bytes);
@@ -138,8 +136,6 @@ http::Request fixture_request(http::Method method, std::string path, std::string
   }
   return request;
 }
-
-} // namespace
 
 SYNC_TEST(handlers, heartbeat_and_version) {
   AppFixture fixture;

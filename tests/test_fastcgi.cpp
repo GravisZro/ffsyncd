@@ -16,13 +16,11 @@
 
 using namespace ffsync;
 
-namespace {
-
-std::uint8_t byte_at(std::string_view data, std::size_t position) {
+static std::uint8_t byte_at(std::string_view data, std::size_t position) {
   return static_cast<std::uint8_t>(static_cast<unsigned char>(data[position]));
 }
 
-bool send_all(int fd, std::string_view data) {
+static bool send_all(int fd, std::string_view data) {
   std::size_t sent = 0;
   while (sent < data.size()) {
     const ssize_t written = ::send(fd, data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
@@ -34,7 +32,7 @@ bool send_all(int fd, std::string_view data) {
   return true;
 }
 
-std::string read_all(int fd) {
+static std::string read_all(int fd) {
   std::string data;
   char buffer[4096];
   while (true) {
@@ -47,7 +45,7 @@ std::string read_all(int fd) {
   return data;
 }
 
-bool read_exact(int fd, void *data, std::size_t length) {
+static bool read_exact(int fd, void *data, std::size_t length) {
   auto *position = static_cast<char *>(data);
   std::size_t done = 0;
   while (done < length) {
@@ -62,7 +60,7 @@ bool read_exact(int fd, void *data, std::size_t length) {
 
 // Read exactly one CGI response (through FCGI_END_REQUEST), leaving the
 // connection open for a subsequent keep-alive request.
-std::string read_response(int fd) {
+static std::string read_response(int fd) {
   std::string content;
   while (true) {
     unsigned char header[8]{};
@@ -90,7 +88,7 @@ std::string read_response(int fd) {
   return content;
 }
 
-std::string request_stream(std::string_view path, bool keep_connection, std::string_view body = {}) {
+static std::string request_stream(std::string_view path, bool keep_connection, std::string_view body = {}) {
   std::string stream;
   std::string begin(8, '\0');
   begin[0] = 0;
@@ -126,7 +124,7 @@ struct ServerGuard {
 };
 
 // Extract the concatenated STDOUT content from a FastCGI record stream.
-std::string stdout_content(std::string_view records) {
+static std::string stdout_content(std::string_view records) {
   std::string content;
   std::size_t position = 0;
   while (position + 8 <= records.size()) {
@@ -148,8 +146,6 @@ std::string stdout_content(std::string_view records) {
   }
   return content;
 }
-
-} // namespace
 
 SYNC_TEST(fastcgi, nv_pairs_roundtrip) {
   const std::map<std::string, std::string, std::less<>> pairs{

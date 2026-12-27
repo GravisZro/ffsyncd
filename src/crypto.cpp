@@ -13,13 +13,12 @@
 #include "codec.hpp"
 
 namespace ffsync::crypto {
-namespace {
 
-[[noreturn]] void fail(const char *what) { throw std::runtime_error(std::string("crypto failure: ") + what); }
+[[noreturn]] static void fail(const char *what) { throw std::runtime_error(std::string("crypto failure: ") + what); }
 
-class MacContext {
+class CryptoMacContext {
 public:
-  explicit MacContext(std::span<const std::byte> key) {
+  explicit CryptoMacContext(std::span<const std::byte> key) {
     m_mac = EVP_MAC_fetch(nullptr, "HMAC", nullptr);
     if (m_mac == nullptr) {
       fail("EVP_MAC_fetch");
@@ -40,10 +39,10 @@ public:
     }
   }
 
-  MacContext(const MacContext &) = delete;
-  MacContext &operator=(const MacContext &) = delete;
+  CryptoMacContext(const CryptoMacContext &) = delete;
+  CryptoMacContext &operator=(const CryptoMacContext &) = delete;
 
-  ~MacContext() {
+  ~CryptoMacContext() {
     EVP_MAC_CTX_free(m_ctx);
     EVP_MAC_free(m_mac);
   }
@@ -69,8 +68,6 @@ private:
   EVP_MAC_CTX *m_ctx = nullptr;
 };
 
-} // namespace
-
 std::span<const std::byte> as_bytes(std::string_view text) {
   return {reinterpret_cast<const std::byte *>(text.data()), text.size()};
 }
@@ -93,7 +90,7 @@ Bytes sha256(std::span<const std::byte> data) {
 Bytes sha256(std::string_view data) { return sha256(as_bytes(data)); }
 
 Bytes hmac_sha256(std::span<const std::byte> key, std::span<const std::byte> data) {
-  MacContext context(key);
+  CryptoMacContext context(key);
   context.update(data);
   return context.final();
 }
@@ -117,7 +114,7 @@ Bytes hkdf_sha256(std::span<const std::byte> ikm, std::span<const std::byte> sal
   Bytes previous;
   std::uint8_t counter = 1;
   while (out.size() < length) {
-    MacContext context(prk);
+    CryptoMacContext context(prk);
     context.update(previous);
     context.update(info);
     const std::byte counter_byte = static_cast<std::byte>(counter);
