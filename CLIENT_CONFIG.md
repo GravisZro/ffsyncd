@@ -7,8 +7,6 @@ web server setup is documented in [`SERVER_CONFIG.md`](SERVER_CONFIG.md).
 
 - [Common requirements](#common-requirements)
 - [Firefox Desktop](#firefox-desktop)
-- [Mozilla application-services CLI](#mozilla-application-services-cli)
-- [Patched Go test client](#patched-go-test-client)
 - [Troubleshooting](#troubleshooting)
 
 ## Common requirements
@@ -56,71 +54,6 @@ WebChannel messages (`fxaccounts:login`, `fxaccounts:oauth_login`).
 
 If Firefox was previously signed in to another FxA server, disconnect it
 first, then restart Firefox after changing the preference.
-
-## Mozilla application-services CLI
-
-The test client in `Testing/mozilla-sync-cli` uses Mozilla's `fxa-client` and
-`sync15` crates. Build and install it into the application-services workspace:
-
-```bash
-./Testing/mozilla-sync-cli/install.sh
-```
-
-The resulting binary is normally at:
-
-```text
-Testing/as-target/debug/ffsyncd-cli
-```
-
-Usage:
-
-```bash
-ffsyncd-cli <base-url> <username> <password> <command> [args]
-```
-
-Example:
-
-```bash
-CLI="$PWD/Testing/as-target/debug/ffsyncd-cli"
-
-$CLI http://127.0.0.1:8080 alice alicepass collections
-$CLI http://127.0.0.1:8080 alice alicepass create passwords rec1 \
-  '{"hostname":"example.com","username":"alice"}'
-$CLI http://127.0.0.1:8080 alice alicepass list passwords
-$CLI http://127.0.0.1:8080 alice alicepass get passwords rec1
-$CLI http://127.0.0.1:8080 alice alicepass delete passwords rec1
-```
-
-Set `RUST_LOG=info` or `RUST_LOG=debug` for `fxa-client` and `viaduct` tracing.
-See `Testing/mozilla-sync-cli/README.md` for the VM build environment and
-design notes.
-
-## Patched Go test client
-
-The patched `firefox-sync-client` in `Testing/firefox-sync-client` supports
-plaintext login through `ffsyncd`'s `/fxa/cli-login` endpoint:
-
-```bash
-cd Testing/firefox-sync-client
-CGO_ENABLED=0 go build -o _out/ffsclient ./cmd/ffsclient
-```
-
-Use `FFSYNC_PLAIN_LOGIN=1` and point both the auth and token server at the
-same origin:
-
-```bash
-CLIENT=Testing/firefox-sync-client/_out/ffsclient
-COMMON="--auth-server http://127.0.0.1:8080 --token-server http://127.0.0.1:8080"
-
-FFSYNC_PLAIN_LOGIN=1 "$CLIENT" login alice alicepass $COMMON \
-  --sessionfile /tmp/alice.session
-
-FFSYNC_PLAIN_LOGIN=1 "$CLIENT" create mycol rec1 --raw 'hello world' \
-  --sessionfile /tmp/alice.session
-
-FFSYNC_PLAIN_LOGIN=1 "$CLIENT" get mycol rec1 --raw --data-only \
-  --sessionfile /tmp/alice.session
-```
 
 ## Troubleshooting
 

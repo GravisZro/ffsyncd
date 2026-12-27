@@ -140,24 +140,11 @@ The sign-in flow is:
 Custom clients may continue to use HTTP Basic/PAM directly against the storage
 endpoints.
 
-## Mozilla application-services client
+## Mozilla application-services compatibility
 
-See [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md) for client setup. The test client in
-`Testing/mozilla-sync-cli` runs the real OAuth/PKCE flow, decrypts the
-scoped-keys JWE, registers a device, exchanges the access token for HAWK
-credentials, and encrypts/decrypts records with `sync15::KeyBundle`.
-
-```bash
-./Testing/mozilla-sync-cli/install.sh
-CLI="$PWD/Testing/as-target/debug/ffsyncd-cli"
-$CLI http://127.0.0.1:8080 alice alicepass collections
-$CLI http://127.0.0.1:8080 alice alicepass create passwords rec1 \
-  '{"hostname":"example.com","username":"alice"}'
-$CLI http://127.0.0.1:8080 alice alicepass list passwords
-```
-
-See `Testing/mozilla-sync-cli/README.md` for the VM build environment and
-design notes.
+The FxA and Sync storage endpoints are compatible with Mozilla's
+`fxa-client` and `sync15` libraries. Client-side setup is documented in
+[`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
 
 ## PAM setup
 
