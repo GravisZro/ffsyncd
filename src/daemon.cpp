@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/daemon.hpp"
+#include "daemon.hpp"
 
 #include <fcntl.h>
 #include <unistd.h>

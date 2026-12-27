@@ -6,9 +6,9 @@
 #include <memory>
 #include <string>
 
-#include "ffsync/fastcgi.hpp"
-#include "ffsync/handlers.hpp"
-#include "ffsync/settings.hpp"
+#include "fastcgi.hpp"
+#include "handlers.hpp"
+#include "settings.hpp"
 
 namespace ffsync {
 

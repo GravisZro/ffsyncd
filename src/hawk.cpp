@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/hawk.hpp"
+#include "hawk.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -9,8 +9,8 @@
 
 #include <nlohmann/json.hpp>
 
-#include "ffsync/codec.hpp"
-#include "ffsync/crypto.hpp"
+#include "codec.hpp"
+#include "crypto.hpp"
 
 namespace ffsync::hawk {
 namespace {

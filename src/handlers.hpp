@@ -16,12 +16,12 @@
 
 #include <nlohmann/json.hpp>
 
-#include "ffsync/auth.hpp"
-#include "ffsync/errors.hpp"
-#include "ffsync/fxa.hpp"
-#include "ffsync/http.hpp"
-#include "ffsync/settings.hpp"
-#include "ffsync/storage_db.hpp"
+#include "auth.hpp"
+#include "errors.hpp"
+#include "fxa.hpp"
+#include "http.hpp"
+#include "settings.hpp"
+#include "storage_db.hpp"
 
 namespace ffsync {
 

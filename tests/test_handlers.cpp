@@ -12,13 +12,13 @@
 
 #include <nlohmann/json.hpp>
 
-#include "ffsync/auth.hpp"
-#include "ffsync/codec.hpp"
-#include "ffsync/crypto.hpp"
-#include "ffsync/fxa.hpp"
-#include "ffsync/hawk.hpp"
-#include "ffsync/handlers.hpp"
-#include "ffsync/sqlite_storage_db.hpp"
+#include "auth.hpp"
+#include "codec.hpp"
+#include "crypto.hpp"
+#include "fxa.hpp"
+#include "hawk.hpp"
+#include "handlers.hpp"
+#include "sqlite_storage_db.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

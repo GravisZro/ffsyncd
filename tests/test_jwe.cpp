@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "ffsync/jwe.hpp"
+#include "jwe.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

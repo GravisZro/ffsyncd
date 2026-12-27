@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/sqlite_storage_db.hpp"
+#include "sqlite_storage_db.hpp"
 
 #include <sqlite3.h>
 
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-#include "ffsync/codec.hpp"
+#include "codec.hpp"
 
 namespace ffsync {
 namespace {

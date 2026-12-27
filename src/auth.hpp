@@ -19,7 +19,7 @@
 #include <string>
 #include <string_view>
 
-#include "ffsync/errors.hpp"
+#include "errors.hpp"
 
 namespace ffsync {
 

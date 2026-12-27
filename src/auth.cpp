@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/auth.hpp"
+#include "auth.hpp"
 
 #include <pwd.h>
 #include <security/pam_appl.h>
@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "ffsync/codec.hpp"
+#include "codec.hpp"
 
 namespace ffsync {
 namespace {

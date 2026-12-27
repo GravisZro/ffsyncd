@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/settings.hpp"
+#include "settings.hpp"
 
 #include <cctype>
 #include <cerrno>

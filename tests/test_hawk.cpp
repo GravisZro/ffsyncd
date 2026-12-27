@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <string>
 
-#include "ffsync/codec.hpp"
-#include "ffsync/crypto.hpp"
-#include "ffsync/hawk.hpp"
+#include "codec.hpp"
+#include "crypto.hpp"
+#include "hawk.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

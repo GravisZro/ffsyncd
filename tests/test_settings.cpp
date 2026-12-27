@@ -11,7 +11,7 @@
 
 #include <unistd.h>
 
-#include "ffsync/settings.hpp"
+#include "settings.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

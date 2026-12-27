@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/fxa.hpp"
+#include "fxa.hpp"
 
 #include <sqlite3.h>
 
@@ -19,10 +19,10 @@
 
 #include <nlohmann/json.hpp>
 
-#include "ffsync/codec.hpp"
-#include "ffsync/crypto.hpp"
-#include "ffsync/hawk.hpp"
-#include "ffsync/jwe.hpp"
+#include "codec.hpp"
+#include "crypto.hpp"
+#include "hawk.hpp"
+#include "jwe.hpp"
 
 namespace ffsync {
 namespace {

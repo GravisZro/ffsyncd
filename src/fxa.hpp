@@ -19,10 +19,10 @@
 #include <string_view>
 #include <vector>
 
-#include "ffsync/auth.hpp"
-#include "ffsync/errors.hpp"
-#include "ffsync/http.hpp"
-#include "ffsync/settings.hpp"
+#include "auth.hpp"
+#include "errors.hpp"
+#include "http.hpp"
+#include "settings.hpp"
 
 namespace ffsync {
 

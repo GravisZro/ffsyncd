@@ -6,7 +6,7 @@
 #include <filesystem>
 #include <string>
 
-#include "ffsync/server.hpp"
+#include "server.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

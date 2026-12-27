@@ -33,27 +33,44 @@ if(NOT EXISTS "${SYNC_JSON_INCLUDE_DIR}/nlohmann/json.hpp")
 endif()
 
 add_library(ffsync_core STATIC
-    lib/base64.cpp
-    lib/crypto.cpp
-    lib/jwe.cpp
-    lib/errors.cpp
-    lib/sync_timestamp.cpp
-    lib/settings.cpp
-    lib/cli.cpp
-    lib/daemon.cpp
-    lib/http.cpp
-    lib/fastcgi.cpp
-    lib/auth.cpp
-    lib/hawk.cpp
-    lib/fxa.cpp
-    lib/sqlite_storage_db.cpp
-    lib/handlers.cpp
-    lib/server.cpp
+    src/auth.cpp
+    src/auth.hpp
+    src/base64.cpp
+    src/cli.cpp
+    src/cli.hpp
+    src/codec.hpp
+    src/crypto.cpp
+    src/crypto.hpp
+    src/daemon.cpp
+    src/daemon.hpp
+    src/errors.cpp
+    src/errors.hpp
+    src/fastcgi.cpp
+    src/fastcgi.hpp
+    src/fxa.cpp
+    src/fxa.hpp
+    src/handlers.cpp
+    src/handlers.hpp
+    src/hawk.cpp
+    src/hawk.hpp
+    src/http.cpp
+    src/http.hpp
+    src/jwe.cpp
+    src/jwe.hpp
+    src/server.cpp
+    src/server.hpp
+    src/settings.cpp
+    src/settings.hpp
+    src/sqlite_storage_db.cpp
+    src/sqlite_storage_db.hpp
+    src/storage_db.hpp
+    src/sync_timestamp.cpp
+    src/sync_timestamp.hpp
 )
 
 target_include_directories(ffsync_core
     PUBLIC
-        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${SYNC_JSON_INCLUDE_DIR}"
         "${PAM_INCLUDE_DIR}"
 )
@@ -74,7 +91,7 @@ if(SYNC_WARNINGS_AS_ERRORS)
     target_compile_options(ffsync_core PRIVATE -Werror)
 endif()
 
-add_executable(ffsyncd apps/syncserver_main.cpp)
+add_executable(ffsyncd src/main.cpp)
 target_link_libraries(ffsyncd PRIVATE ffsync_core)
 
 install(TARGETS ffsyncd RUNTIME DESTINATION bin)

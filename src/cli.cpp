@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/cli.hpp"
+#include "cli.hpp"
 
 namespace ffsync {
 

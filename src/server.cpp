@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/server.hpp"
+#include "server.hpp"
 
 #include <utility>
 
-#include "ffsync/auth.hpp"
-#include "ffsync/fxa.hpp"
-#include "ffsync/sqlite_storage_db.hpp"
+#include "auth.hpp"
+#include "fxa.hpp"
+#include "sqlite_storage_db.hpp"
 
 namespace ffsync {
 

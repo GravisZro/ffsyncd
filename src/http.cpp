@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/http.hpp"
+#include "http.hpp"
 
 #include <algorithm>
 #include <cctype>

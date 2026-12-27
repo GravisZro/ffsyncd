@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "ffsync/http.hpp"
+#include "http.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

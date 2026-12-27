@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "ffsync/cli.hpp"
+#include "cli.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

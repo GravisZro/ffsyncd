@@ -10,10 +10,10 @@
 #include <string>
 #include <thread>
 
-#include "ffsync/cli.hpp"
-#include "ffsync/daemon.hpp"
-#include "ffsync/server.hpp"
-#include "ffsync/settings.hpp"
+#include "cli.hpp"
+#include "daemon.hpp"
+#include "server.hpp"
+#include "settings.hpp"
 
 namespace {
 

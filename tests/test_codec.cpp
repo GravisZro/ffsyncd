@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <string>
 
-#include "ffsync/codec.hpp"
+#include "codec.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

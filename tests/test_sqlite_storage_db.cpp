@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "ffsync/sqlite_storage_db.hpp"
+#include "sqlite_storage_db.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

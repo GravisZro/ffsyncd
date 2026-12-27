@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/crypto.hpp"
+#include "crypto.hpp"
 
 #include <openssl/core_names.h>
 #include <openssl/evp.h>
@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <stdexcept>
 
-#include "ffsync/codec.hpp"
+#include "codec.hpp"
 
 namespace ffsync::crypto {
 namespace {

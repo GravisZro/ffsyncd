@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/codec.hpp"
+#include "codec.hpp"
 
 #include <array>
 #include <cstdint>

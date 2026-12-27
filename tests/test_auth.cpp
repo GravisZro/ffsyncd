@@ -5,8 +5,8 @@
 #include <map>
 #include <string>
 
-#include "ffsync/auth.hpp"
-#include "ffsync/codec.hpp"
+#include "auth.hpp"
+#include "codec.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

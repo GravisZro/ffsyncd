@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/handlers.hpp"
+#include "handlers.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,8 +15,8 @@
 #include <utility>
 #include <vector>
 
-#include "ffsync/codec.hpp"
-#include "ffsync/hawk.hpp"
+#include "codec.hpp"
+#include "hawk.hpp"
 
 namespace ffsync {
 namespace {

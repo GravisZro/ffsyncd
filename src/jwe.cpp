@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/jwe.hpp"
+#include "jwe.hpp"
 
 #include <openssl/bn.h>
 #include <openssl/core_names.h>
@@ -17,8 +17,8 @@
 
 #include <nlohmann/json.hpp>
 
-#include "ffsync/codec.hpp"
-#include "ffsync/crypto.hpp"
+#include "codec.hpp"
+#include "crypto.hpp"
 
 namespace ffsync::jwe {
 namespace {

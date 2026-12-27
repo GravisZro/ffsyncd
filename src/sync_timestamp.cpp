@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/sync_timestamp.hpp"
+#include "sync_timestamp.hpp"
 
 #include <array>
 #include <charconv>

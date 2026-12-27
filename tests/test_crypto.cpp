@@ -4,8 +4,8 @@
 #include <string>
 #include <vector>
 
-#include "ffsync/codec.hpp"
-#include "ffsync/crypto.hpp"
+#include "codec.hpp"
+#include "crypto.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

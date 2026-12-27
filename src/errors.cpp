@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/errors.hpp"
+#include "errors.hpp"
 
 #include <utility>
 

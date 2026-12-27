@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-#include "ffsync/fastcgi.hpp"
+#include "fastcgi.hpp"
 
 #include <poll.h>
 #include <sys/socket.h>
@@ -15,7 +15,7 @@
 #include <optional>
 #include <stdexcept>
 
-#include "ffsync/errors.hpp"
+#include "errors.hpp"
 
 namespace ffsync::fastcgi {
 namespace {

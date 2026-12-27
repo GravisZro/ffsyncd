@@ -11,7 +11,7 @@
 #include <string>
 #include <thread>
 
-#include "ffsync/fastcgi.hpp"
+#include "fastcgi.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

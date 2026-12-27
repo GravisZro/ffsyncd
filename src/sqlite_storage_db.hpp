@@ -12,7 +12,7 @@
 #include <memory>
 #include <string>
 
-#include "ffsync/storage_db.hpp"
+#include "storage_db.hpp"
 
 namespace ffsync {
 

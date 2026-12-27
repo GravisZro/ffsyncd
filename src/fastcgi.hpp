@@ -27,7 +27,7 @@
 #include <thread>
 #include <vector>
 
-#include "ffsync/http.hpp"
+#include "http.hpp"
 
 namespace ffsync::fastcgi {
 

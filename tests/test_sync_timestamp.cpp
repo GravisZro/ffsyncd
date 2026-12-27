@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-#include "ffsync/sync_timestamp.hpp"
+#include "sync_timestamp.hpp"
 #include "test_harness.hpp"
 
 using namespace ffsync;

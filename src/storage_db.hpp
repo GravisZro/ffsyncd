@@ -16,8 +16,8 @@
 #include <string>
 #include <vector>
 
-#include "ffsync/errors.hpp"
-#include "ffsync/sync_timestamp.hpp"
+#include "errors.hpp"
+#include "sync_timestamp.hpp"
 
 namespace ffsync {
 

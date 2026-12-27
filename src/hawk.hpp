@@ -12,8 +12,8 @@
 #include <string>
 #include <string_view>
 
-#include "ffsync/errors.hpp"
-#include "ffsync/settings.hpp"
+#include "errors.hpp"
+#include "settings.hpp"
 
 namespace ffsync::hawk {
 

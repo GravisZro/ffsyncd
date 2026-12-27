@@ -14,9 +14,8 @@ built-in token server for HAWK credentials, and then syncs normally.
 ```
 CMakeLists.txt
 ffsyncd.conf.example   sample daemon configuration
-include/ffsync/   public headers
-lib/                   implementation
-apps/                  ffsyncd entry point
+src/                   implementation, headers and entry point
+src/main.cpp           ffsyncd entry point
 tests/                 one CTest binary per component
 third_party/json/      nlohmann/json submodule
 ```
