@@ -49,8 +49,9 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Dependencies: C++23 compiler (GCC 14+ / Clang 18+), CMake 3.25+, SQLite3,
-OpenSSL (crypto primitives only), PAM (`libpam-dev`), pthreads.
+Dependencies: C++23 compiler (GCC 12+ verified; newer GCC/Clang
+recommended), CMake 3.25+, SQLite3, OpenSSL (crypto primitives only), PAM
+(`libpam-dev`), pthreads.
 
 ## Debian package
 

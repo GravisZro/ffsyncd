@@ -5,6 +5,7 @@ project(ffsyncd
     DESCRIPTION "Firefox Sync storage and FxA-compatible provider (C++23 FastCGI)"
     LANGUAGES CXX)
 
+# std::expected is a C++23 library feature; C++20 is not sufficient.
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -67,6 +68,8 @@ add_library(ffsync_core STATIC
     src/sync_timestamp.cpp
     src/sync_timestamp.hpp
 )
+
+target_compile_features(ffsync_core PUBLIC cxx_std_23)
 
 target_include_directories(ffsync_core
     PUBLIC
