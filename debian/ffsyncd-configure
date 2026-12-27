@@ -63,6 +63,11 @@ if [ -z "$secret" ]; then
     exit 1
 fi
 
+server_hostname=$(hostname -f 2>/dev/null || true)
+[ -n "$server_hostname" ] || server_hostname=$(uname -n 2>/dev/null || true)
+[ -n "$server_hostname" ] || server_hostname=localhost
+server_hostname=${server_hostname%.}
+
 config_dir=$(dirname "$config")
 mkdir -p "$config_dir"
 
@@ -90,7 +95,9 @@ pam_service = syncserver
 
 # Public FxA-compatible root URL. Change this to your HTTPS site.
 fxa_base_url = http://localhost:8000
-fxa_email_domain = example.com
+
+# Synthetic FxA email domain, defaulting to this server's hostname.
+fxa_email_domain = $server_hostname
 EOF
 
 if [ "$(id -u)" -eq 0 ]; then
