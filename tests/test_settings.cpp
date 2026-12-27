@@ -114,18 +114,6 @@ max_post_records = 42
   CHECK_EQ(settings->limits.max_post_records, std::uint32_t{42});
 }
 
-SYNC_TEST(settings, config_file_accepts_database_path_aliases) {
-  TempConfig config(R"(
-master_secret = secret
-sync_database_path = /srv/sync/sync.sqlite3
-fxa_database_path = /srv/sync/fxa.sqlite3
-)");
-  auto settings = Settings::from_config_file(config.path());
-  CHECK(settings.has_value());
-  CHECK_EQ(settings->ffsync_database_url, "/srv/sync/sync.sqlite3");
-  CHECK_EQ(settings->fxa_database_url, "/srv/sync/fxa.sqlite3");
-}
-
 SYNC_TEST(settings, config_file_ignores_environment) {
   TempConfig config("master_secret = file-secret\n"
                     "fastcgi_socket = /run/from-file.sock\n");

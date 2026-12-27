@@ -235,10 +235,9 @@ quoted, and base64 secrets keep their `=` padding.
 | `require_collection_delete_confirmation` | `false` | Require `X-Confirm-Delete: 1` |
 | `max_post_bytes`, `max_post_records`, `max_record_payload_bytes`, `max_request_bytes`, `max_total_bytes`, `max_total_records`, `max_quota_limit` | protocol defaults | Request limits |
 
-`ffsync_database_path` and `fxa_database_path` are accepted as aliases
-for the two database settings. The SQLite parent directory must exist and be
-writable by the service user; with systemd, `StateDirectory=ffsyncd` creates
-`/var/lib/ffsyncd`.
+Use absolute paths for `ffsync_database_url` and `fxa_database_url`. The SQLite
+parent directory must exist and be writable by the service user; with systemd,
+`StateDirectory=ffsyncd` creates `/var/lib/ffsyncd`.
 
 `/usr/sbin/ffsyncd-configure` generates a complete configuration file with a
 random 32-byte base64 `master_secret`:

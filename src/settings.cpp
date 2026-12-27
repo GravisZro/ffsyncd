@@ -99,11 +99,11 @@ std::optional<std::string> apply_config_value(Settings &settings, std::string_vi
     settings.fastcgi_socket_mode = static_cast<unsigned>(mode);
     return std::nullopt;
   }
-  if (key == "ffsync_database_url" || key == "ffsync_database_path" || key == "sync_database_path") {
+  if (key == "ffsync_database_url") {
     settings.ffsync_database_url = value;
     return std::nullopt;
   }
-  if (key == "fxa_database_url" || key == "fxa_database_path") {
+  if (key == "fxa_database_url") {
     settings.fxa_database_url = value;
     return std::nullopt;
   }
