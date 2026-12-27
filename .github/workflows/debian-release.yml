@@ -3,6 +3,9 @@ name: Debian release package
 on:
   release:
     types: [published]
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -29,16 +32,17 @@ jobs:
           submodules: recursive
 
       - name: Verify release tag matches package version
-        if: github.event_name == 'release'
+        if: github.event_name != 'workflow_dispatch'
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${GITHUB_REF_NAME}"
           version="$(sed -n '1s/^ffsyncd (\([^)]*\)).*/\1/p' debian/changelog)"
+          expected="v${version}"
           if [ -z "$version" ]; then
             echo "Could not read package version from debian/changelog" >&2
             exit 1
           fi
-          if [ "$tag" != "$version" ]; then
-            echo "Release tag '$tag' does not match package version '$version'" >&2
+          if [ "$tag" != "$expected" ]; then
+            echo "Release tag '$tag' does not match expected tag '$expected'" >&2
             exit 1
           fi
 
@@ -73,10 +77,10 @@ jobs:
           if-no-files-found: error
 
       - name: Attach package to GitHub release
-        if: github.event_name == 'release'
+        if: github.event_name != 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.release.tag_name }}
+          tag_name: ${{ github.event.release.tag_name || github.ref_name }}
           files: |
             dist/*.deb
             dist/SHA256SUMS
