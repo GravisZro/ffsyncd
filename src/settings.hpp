@@ -18,11 +18,11 @@
 namespace ffsync {
 
 struct ServerLimits {
-  static constexpr std::uint32_t kDefaultMaxPostBytes = 2621440;          // 2.5 MiB
-  static constexpr std::uint32_t kDefaultMaxRecordPayloadBytes = 2621440; // 2.5 MiB
-  static constexpr std::uint32_t kDefaultMaxRequestBytes = 2625536;       // 2.5 MiB + 4 KiB overhead
-  static constexpr std::uint32_t kDefaultMaxTotalBytes = 262144000;       // 250 MiB
-  static constexpr std::uint64_t kDefaultMaxQuotaLimit = 2097152000;      // 2000 MiB
+  static constexpr std::uint32_t kDefaultMaxPostBytes = 0x00280000;          // 2.5 MiB
+  static constexpr std::uint32_t kDefaultMaxRecordPayloadBytes = 0x00280000; // 2.5 MiB
+  static constexpr std::uint32_t kDefaultMaxRequestBytes = 0x00281000;       // 2.5 MiB + 4 KiB overhead
+  static constexpr std::uint32_t kDefaultMaxTotalBytes = 0x0FA00000;         // 250 MiB
+  static constexpr std::uint64_t kDefaultMaxQuotaLimit = 0x7D000000;         // 2000 MiB
 
   std::uint32_t max_post_bytes = kDefaultMaxPostBytes;
   std::uint32_t max_post_records = 100;
