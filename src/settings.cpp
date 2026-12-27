@@ -15,6 +15,8 @@
 
 namespace ffsync {
 
+static constexpr std::uint64_t kMaxFastcgiListenFd = 1000000;
+
 static std::expected<std::uint64_t, std::string> parse_unsigned(std::string_view name, std::string_view text) {
   std::uint64_t value = 0;
   const auto result = std::from_chars(text.data(), text.data() + text.size(), value);
@@ -79,7 +81,7 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     if (!parsed.has_value()) {
       return parsed.error();
     }
-    if (*parsed > 1000000) {
+    if (*parsed > kMaxFastcgiListenFd) {
       return "invalid value for " + std::string(key) + ": " + std::string(value);
     }
     settings.fastcgi_listen_fd = static_cast<int>(*parsed);

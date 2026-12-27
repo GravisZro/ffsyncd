@@ -18,13 +18,19 @@
 namespace ffsync {
 
 struct ServerLimits {
-  std::uint32_t max_post_bytes = 2621440;
+  static constexpr std::uint32_t kDefaultMaxPostBytes = 2621440;          // 2.5 MiB
+  static constexpr std::uint32_t kDefaultMaxRecordPayloadBytes = 2621440; // 2.5 MiB
+  static constexpr std::uint32_t kDefaultMaxRequestBytes = 2625536;       // 2.5 MiB + 4 KiB overhead
+  static constexpr std::uint32_t kDefaultMaxTotalBytes = 262144000;       // 250 MiB
+  static constexpr std::uint64_t kDefaultMaxQuotaLimit = 2097152000;      // 2000 MiB
+
+  std::uint32_t max_post_bytes = kDefaultMaxPostBytes;
   std::uint32_t max_post_records = 100;
-  std::uint32_t max_record_payload_bytes = 2621440;
-  std::uint32_t max_request_bytes = 2625536;
-  std::uint32_t max_total_bytes = 262144000;
+  std::uint32_t max_record_payload_bytes = kDefaultMaxRecordPayloadBytes;
+  std::uint32_t max_request_bytes = kDefaultMaxRequestBytes;
+  std::uint32_t max_total_bytes = kDefaultMaxTotalBytes;
   std::uint32_t max_total_records = 10000;
-  std::uint64_t max_quota_limit = 2097152000;
+  std::uint64_t max_quota_limit = kDefaultMaxQuotaLimit;
 
   [[nodiscard]] nlohmann::json to_json() const;
 };
