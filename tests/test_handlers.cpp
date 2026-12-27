@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include <unistd.h>
+
+#include <cstdint>
+#include <ctime>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include <nlohmann/json.hpp>
+
+#include "ffsync/auth.hpp"
+#include "ffsync/codec.hpp"
+#include "ffsync/crypto.hpp"
+#include "ffsync/hawk.hpp"
+#include "ffsync/handlers.hpp"
+#include "ffsync/sqlite_storage_db.hpp"
+#include "test_harness.hpp"
+
+using namespace ffsync;
+
+namespace {
+
+constexpr std::uint64_t kAliceUid = 1000;
+
+std::string unique_path(std::string_view prefix) {
+    static std::uint64_t counter = 0;
+    const auto name = std::string(prefix) + "-" + std::to_string(::getpid()) + "-" +
+                      std::to_string(++counter) + ".sqlite";
+    return (std::filesystem::temp_directory_path() / name).string();
+}
+
+std::string basic_header(std::string_view username, std::string_view password) {
+    const std::string credentials = std::string(username) + ":" + std::string(password);
+    const std::span<const std::byte> bytes(
+        reinterpret_cast<const std::byte*>(credentials.data()), credentials.size());
+    return "Basic " + codec::base64_encode(bytes);
+}
+
+struct AppFixture {
+    std::string storage_path = unique_path("handlers-storage");
+    Settings settings;
+    std::shared_ptr<SqliteStorageDb> storage;
+    std::shared_ptr<Authenticator> authenticator;
+    std::unique_ptr<Application> app;
+
+    AppFixture() {
+        settings.ffsync_database_url = storage_path;
+        settings.pam_service = "syncserver-test";
+        settings.master_secret = "secret0";
+
+        storage = std::make_shared<SqliteStorageDb>(storage_path);
+        CHECK(storage->initialize().has_value());
+        authenticator = std::make_shared<StaticAuthenticator>(
+            std::map<std::string, StaticAuthenticator::Entry, std::less<>>{
+                {"alice", {.password = "hunter2", .uid = kAliceUid}},
+                {"bob", {.password = "secret", .uid = 1001}},
+            });
+        app = std::make_unique<Application>(settings, storage, authenticator, nullptr);
+    }
+
+    ~AppFixture() {
+        for (const auto& suffix : {"", "-wal", "-shm"}) {
+            std::error_code error;
+            std::filesystem::remove(storage_path + suffix, error);
+        }
+    }
+
+    [[nodiscard]] http::Request request(
+        std::uint64_t uid, http::Method method, std::string path,
+        std::string query = {}, std::string body = {},
+        std::string content_type = "application/json", bool authenticate = true,
+        std::string_view username = "alice",
+        std::string_view password = "hunter2") const {
+        (void)uid;
+        http::Request request;
+        request.method = method;
+        request.method_text = [&]() -> std::string {
+            switch (method) {
+                case http::Method::Get:
+                    return "GET";
+                case http::Method::Post:
+                    return "POST";
+                case http::Method::Put:
+                    return "PUT";
+                case http::Method::Delete:
+                    return "DELETE";
+                case http::Method::Other:
+                    return "OTHER";
+            }
+            return "OTHER";
+        }();
+        request.path = std::move(path);
+        request.query = std::move(query);
+        request.body = std::move(body);
+        request.headers.emplace_back("host", "localhost:8000");
+        if (authenticate) {
+            request.headers.emplace_back("authorization",
+                                         basic_header(username, password));
+        }
+        if (!request.body.empty()) {
+            request.headers.emplace_back("content-type", std::move(content_type));
+        }
+        return request;
+    }
+};
+
+std::optional<std::string> response_header(const http::Response& response,
+                                           std::string_view name) {
+    std::string lowered(name);
+    for (auto& c : lowered) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    for (const auto& [header_name, value] : response.headers) {
+        std::string candidate = header_name;
+        for (auto& c : candidate) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        if (candidate == lowered) {
+            return value;
+        }
+    }
+    return std::nullopt;
+}
+
+nlohmann::json body_json(const http::Response& response) {
+    return nlohmann::json::parse(response.body, nullptr, false);
+}
+
+}  // namespace
+
+SYNC_TEST(handlers, heartbeat_and_version) {
+    AppFixture fixture;
+    auto heartbeat = fixture.app->handle(
+        fixture.request(kAliceUid, http::Method::Get, "/__heartbeat__", {}, {}, {},
+                        false));
+    CHECK_EQ(heartbeat.status, 200);
+    const auto heartbeat_body = body_json(heartbeat);
+    CHECK_EQ(heartbeat_body["status"], "Ok");
+    CHECK_EQ(heartbeat_body["database"], "Ok");
+
+    auto version = fixture.app->handle(
+        fixture.request(kAliceUid, http::Method::Get, "/__version__", {}, {}, {},
+                        false));
+    CHECK_EQ(version.status, 200);
+    CHECK_EQ(body_json(version)["version"], "0.1.0");
+}
+
+SYNC_TEST(handlers, unknown_route_is_404) {
+    AppFixture fixture;
+    auto response = fixture.app->handle(
+        fixture.request(kAliceUid, http::Method::Get, "/nope"));
+    CHECK_EQ(response.status, 404);
+}
+
+SYNC_TEST(handlers, info_collections_empty) {
+    AppFixture fixture;
+    auto response = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/info/collections"));
+    CHECK_EQ(response.status, 200);
+    CHECK_EQ(body_json(response).size(), std::size_t{0});
+    CHECK_EQ(*response_header(response, "X-Weave-Records"), "0");
+    CHECK_EQ(*response_header(response, "X-Last-Modified"), "0.00");
+}
+
+SYNC_TEST(handlers, username_may_replace_uid_in_path) {
+    AppFixture fixture;
+    auto response = fixture.app->handle(
+        fixture.request(kAliceUid, http::Method::Get, "/1.5/alice/info/collections"));
+    CHECK_EQ(response.status, 200);
+}
+
+SYNC_TEST(handlers, put_and_get_bso) {
+    AppFixture fixture;
+    auto put = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Put, "/1.5/1000/storage/bookmarks/abc", {},
+        R"({"payload":"hello","sortindex":3})"));
+    CHECK_EQ(put.status, 200);
+    CHECK(body_json(put).is_number());
+    CHECK(response_header(put, "X-Last-Modified").has_value());
+
+    auto get = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks/abc"));
+    CHECK_EQ(get.status, 200);
+    const auto bso = body_json(get);
+    CHECK_EQ(bso["id"], "abc");
+    CHECK_EQ(bso["payload"], "hello");
+    CHECK_EQ(bso["sortindex"], 3);
+    CHECK(bso["modified"].is_number());
+
+    auto missing = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks/missing"));
+    CHECK_EQ(missing.status, 404);
+}
+
+SYNC_TEST(handlers, post_collection_and_listing) {
+    AppFixture fixture;
+    auto post = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", {},
+        R"([{"id":"a","payload":"1"},{"id":"b","payload":"22"}])"));
+    CHECK_EQ(post.status, 200);
+    const auto posted = body_json(post);
+    CHECK_EQ(posted["success"].size(), std::size_t{2});
+    CHECK_EQ(posted["failed"].size(), std::size_t{0});
+
+    auto ids = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks"));
+    CHECK_EQ(ids.status, 200);
+    CHECK_EQ(body_json(ids).size(), std::size_t{2});
+    CHECK_EQ(*response_header(ids, "X-Weave-Records"), "2");
+
+    auto full = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks", "full=1"));
+    CHECK_EQ(full.status, 200);
+    const auto full_body = body_json(full);
+    CHECK_EQ(full_body.size(), std::size_t{2});
+    CHECK(full_body[0].contains("payload"));
+
+    auto selected = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks", "ids=a"));
+    CHECK_EQ(selected.status, 200);
+    CHECK_EQ(body_json(selected).size(), std::size_t{1});
+}
+
+SYNC_TEST(handlers, pagination_returns_next_offset) {
+    AppFixture fixture;
+    auto post = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", {},
+        R"([{"id":"a","payload":"1"},{"id":"b","payload":"2"},{"id":"c","payload":"3"}])"));
+    CHECK_EQ(post.status, 200);
+
+    auto first = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks", "limit=2"));
+    CHECK_EQ(first.status, 200);
+    CHECK_EQ(body_json(first).size(), std::size_t{2});
+    const auto offset = response_header(first, "X-Weave-Next-Offset");
+    CHECK(offset.has_value());
+
+    auto second = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks",
+        "limit=2&offset=" + *offset));
+    CHECK_EQ(second.status, 200);
+    CHECK_EQ(body_json(second).size(), std::size_t{1});
+    CHECK(!response_header(second, "X-Weave-Next-Offset").has_value());
+}
+
+SYNC_TEST(handlers, delete_bso_collection_and_storage) {
+    AppFixture fixture;
+    CHECK_EQ(fixture.app->handle(fixture.request(
+                   kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", {},
+                   R"([{"id":"a","payload":"1"},{"id":"b","payload":"2"}])"))
+                 .status,
+             200);
+
+    auto deleted = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Delete, "/1.5/1000/storage/bookmarks/a"));
+    CHECK_EQ(deleted.status, 200);
+    CHECK(body_json(deleted)["modified"].is_number());
+
+    auto remaining = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks"));
+    CHECK_EQ(body_json(remaining).size(), std::size_t{1});
+
+    auto deleted_collection = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Delete, "/1.5/1000/storage/bookmarks"));
+    CHECK_EQ(deleted_collection.status, 200);
+    CHECK(body_json(deleted_collection).is_number());
+
+    auto empty = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks"));
+    CHECK_EQ(empty.status, 200);
+    CHECK_EQ(body_json(empty).size(), std::size_t{0});
+
+    auto deleted_all = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Delete, "/1.5/1000/storage"));
+    CHECK_EQ(deleted_all.status, 200);
+    CHECK(body_json(deleted_all).is_null());
+}
+
+SYNC_TEST(handlers, authentication_failures) {
+    AppFixture fixture;
+    auto missing = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/info/collections", {}, {}, {}, false));
+    CHECK_EQ(missing.status, 401);
+    CHECK_EQ(body_json(missing), 0);
+    CHECK(response_header(missing, "WWW-Authenticate").has_value());
+
+    auto wrong_password = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/info/collections", {}, {}, {}, true,
+        "alice", "wrong"));
+    CHECK_EQ(wrong_password.status, 401);
+
+    auto unknown_user = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/info/collections", {}, {}, {}, true,
+        "carol", "hunter2"));
+    CHECK_EQ(unknown_user.status, 401);
+
+    // Authenticated as alice (uid 1000), but the path names bob's uid.
+    auto mismatch = fixture.app->handle(fixture.request(
+        1001, http::Method::Get, "/1.5/1001/info/collections"));
+    CHECK_EQ(mismatch.status, 400);
+}
+
+SYNC_TEST(handlers, precondition_headers) {
+    AppFixture fixture;
+    auto put = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Put, "/1.5/1000/storage/bookmarks/a", {},
+        R"({"payload":"x"})"));
+    CHECK_EQ(put.status, 200);
+    const std::string last_modified = *response_header(put, "X-Last-Modified");
+
+    auto request = fixture.request(kAliceUid, http::Method::Get,
+                                   "/1.5/1000/storage/bookmarks");
+    request.headers.emplace_back("x-if-modified-since", last_modified);
+    auto not_modified = fixture.app->handle(request);
+    CHECK_EQ(not_modified.status, 304);
+
+    auto stale = fixture.request(kAliceUid, http::Method::Get,
+                                 "/1.5/1000/storage/bookmarks");
+    stale.headers.emplace_back("x-if-unmodified-since", "0.00");
+    CHECK_EQ(fixture.app->handle(stale).status, 412);
+}
+
+SYNC_TEST(handlers, collection_info_endpoints) {
+    AppFixture fixture;
+    CHECK_EQ(fixture.app->handle(fixture.request(
+                   kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", {},
+                   R"([{"id":"a","payload":"1"},{"id":"b","payload":"22"}])"))
+                 .status,
+             200);
+
+    auto counts = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/info/collection_counts"));
+    CHECK_EQ(counts.status, 200);
+    CHECK_EQ(body_json(counts)["bookmarks"], 2);
+
+    auto usage = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/info/collection_usage"));
+    CHECK_EQ(usage.status, 200);
+    CHECK_EQ(body_json(usage)["bookmarks"].get<double>(), 3.0 / 1024.0);
+
+    auto quota = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/info/quota"));
+    CHECK_EQ(quota.status, 200);
+    const auto quota_body = body_json(quota);
+    CHECK_EQ(quota_body.size(), std::size_t{2});
+    CHECK(quota_body[1].is_null());
+    CHECK_EQ(quota_body[0].get<double>(), 3.0 / 1024.0);
+
+    auto configuration = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/info/configuration"));
+    CHECK_EQ(configuration.status, 200);
+    CHECK_EQ(body_json(configuration)["max_post_records"], 100);
+}
+
+SYNC_TEST(handlers, batch_flow) {
+    AppFixture fixture;
+    // A batch needs an existing collection.
+    CHECK_EQ(fixture.app->handle(fixture.request(
+                   kAliceUid, http::Method::Put, "/1.5/1000/storage/bookmarks/seed",
+                   {}, R"({"payload":"seed"})"))
+                 .status,
+             200);
+
+    auto created = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", "batch=true",
+        R"([{"id":"b1","payload":"one"}])"));
+    CHECK_EQ(created.status, 202);
+    const auto created_body = body_json(created);
+    CHECK_EQ(created_body["success"].size(), std::size_t{1});
+    const std::string batch = created_body["batch"];
+
+    auto appended = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", "batch=" + batch,
+        R"([{"id":"b2","payload":"two"}])"));
+    CHECK_EQ(appended.status, 202);
+
+    auto committed = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks",
+        "batch=" + batch + "&commit=true", "[]"));
+    CHECK_EQ(committed.status, 200);
+    CHECK(body_json(committed)["modified"].is_number());
+
+    auto listed = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks", "ids=b1,b2"));
+    CHECK_EQ(listed.status, 200);
+    CHECK_EQ(body_json(listed).size(), std::size_t{2});
+
+    auto commit_without_batch = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", "commit=true",
+        "[]"));
+    CHECK_EQ(commit_without_batch.status, 400);
+}
+
+SYNC_TEST(handlers, invalid_content_type_is_415) {
+    AppFixture fixture;
+    auto response = fixture.app->handle(fixture.request(
+        kAliceUid, http::Method::Put, "/1.5/1000/storage/bookmarks/a", {},
+        R"({"payload":"x"})", "application/octet-stream"));
+    CHECK_EQ(response.status, 415);
+}
+
+SYNC_TEST(handlers, hawk_token_authenticates_storage) {
+    AppFixture fixture;
+    auto token = hawk::make_token(
+        hawk::MakeTokenPlaintext{.node = "http://localhost:8000",
+                                 .fxa_kid = "0000000000001-qqo",
+                                 .fxa_uid = "alice",
+                                 .hashed_device_id = "device",
+                                 .hashed_fxa_uid = "uid",
+                                 .expires = static_cast<std::uint64_t>(
+                                     std::time(nullptr) + 3600),
+                                 .uid = static_cast<std::int64_t>(kAliceUid),
+                                 .tokenserver_origin = "rust"},
+        fixture.settings.master_secret);
+    CHECK(token.has_value());
+
+    const std::string ts = std::to_string(std::time(nullptr));
+    const std::string resource = "/1.5/1000/info/collections";
+    const std::string normalized = "hawk.1.header\n" + ts + "\nnonce1\nGET\n" +
+                                   resource + "\nlocalhost\n8000\n\n\n";
+    const auto mac = crypto::hmac_sha256(token->derived_secret, normalized);
+    const std::string header = "Hawk id=\"" + token->id + "\", mac=\"" +
+                               codec::base64_encode(mac) +
+                               "\", nonce=\"nonce1\", ts=\"" + ts + "\"";
+
+    auto request = fixture.request(kAliceUid, http::Method::Get,
+                                   resource, {}, {}, {}, false);
+    request.headers.emplace_back("authorization", header);
+    auto response = fixture.app->handle(request);
+    CHECK_EQ(response.status, 200);
+}
+
+SYNC_TEST(handlers, declared_batch_size_is_checked) {
+    AppFixture fixture;
+    auto request = fixture.request(kAliceUid, http::Method::Post,
+                                   "/1.5/1000/storage/bookmarks", {}, "[]");
+    request.headers.emplace_back("x-weave-records", "101");
+    auto response = fixture.app->handle(request);
+    CHECK_EQ(response.status, 413);
+    CHECK_EQ(body_json(response), 17);
+}

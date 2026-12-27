@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MPL-2.0
+
+#include <string>
+
+#include "ffsync/jwe.hpp"
+#include "test_harness.hpp"
+
+using namespace ffsync;
+
+SYNC_TEST(jwe, roundtrip) {
+    auto keypair = jwe::generate_keypair();
+    CHECK(keypair.has_value());
+
+    const std::string plaintext = R"({"scope":{"k":"abc","kid":"1-x"}})";
+    auto compact = jwe::encrypt(keypair->public_jwk, plaintext);
+    CHECK(compact.has_value());
+
+    auto decrypted = jwe::decrypt(*compact, keypair->private_jwk);
+    CHECK(decrypted.has_value());
+    CHECK_EQ(*decrypted, plaintext);
+}
+
+SYNC_TEST(jwe, tampering_is_rejected) {
+    auto keypair = jwe::generate_keypair();
+    CHECK(keypair.has_value());
+    auto compact = jwe::encrypt(keypair->public_jwk, "secret");
+    CHECK(compact.has_value());
+
+    std::string tampered = *compact;
+    tampered.back() = tampered.back() == 'A' ? 'B' : 'A';
+    CHECK(!jwe::decrypt(tampered, keypair->private_jwk).has_value());
+}
+
+SYNC_TEST(jwe, wrong_key_is_rejected) {
+    auto keypair = jwe::generate_keypair();
+    auto other = jwe::generate_keypair();
+    CHECK(keypair.has_value());
+    CHECK(other.has_value());
+
+    auto compact = jwe::encrypt(keypair->public_jwk, "secret");
+    CHECK(compact.has_value());
+    CHECK(!jwe::decrypt(*compact, other->private_jwk).has_value());
+}
+
+SYNC_TEST(jwe, malformed_input_is_rejected) {
+    CHECK(!jwe::encrypt("not a jwk", "x").has_value());
+    CHECK(!jwe::decrypt("a.b.c", "{}").has_value());
+}
