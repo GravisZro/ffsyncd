@@ -48,6 +48,8 @@ class FxaService {
         std::uint64_t linux_uid = 0;
         std::string scoped_key;
         std::string scoped_kid;
+        std::string key_a;
+        std::string key_b;
         std::int64_t created_at = 0;
     };
 
@@ -60,6 +62,8 @@ class FxaService {
     [[nodiscard]] std::optional<http::Response> handle_config();
     [[nodiscard]] std::optional<http::Response> handle_page(const http::Request&);
     [[nodiscard]] std::optional<http::Response> handle_login(const http::Request&);
+    [[nodiscard]] std::optional<http::Response> handle_cli_login(
+        const http::Request&);
     [[nodiscard]] std::optional<http::Response> handle_token(const http::Request&);
     [[nodiscard]] std::optional<http::Response> handle_profile(const http::Request&);
     [[nodiscard]] std::optional<http::Response> handle_session_status(

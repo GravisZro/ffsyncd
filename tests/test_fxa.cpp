@@ -376,3 +376,29 @@ SYNC_TEST(fxa, account_status) {
     CHECK(missing.has_value());
     CHECK(!nlohmann::json::parse(missing->body)["exists"]);
 }
+
+SYNC_TEST(fxa, cli_login_issues_storage_keys) {
+    Fixture fixture;
+    auto response = fixture.service->handle(
+        request(http::Method::Post, "/fxa/cli-login",
+                nlohmann::json{{"username", "alice"},
+                               {"password", "hunter2"}}
+                    .dump()),
+        {"fxa", "cli-login"});
+    CHECK(response.has_value());
+    CHECK_EQ(response->status, 200);
+    const auto body = nlohmann::json::parse(response->body);
+    CHECK_EQ(body["email"], "alice@example.com");
+    CHECK_EQ(body["key_a"].get<std::string>().size(), std::size_t{43});
+    CHECK_EQ(body["key_b"].get<std::string>().size(), std::size_t{43});
+    CHECK(body.contains("access_token"));
+    CHECK(body.contains("session_token"));
+
+    auto token_request = request(http::Method::Get, "/1.0/sync/1.5");
+    token_request.headers.emplace_back(
+        "authorization", "Bearer " + body["access_token"].get<std::string>());
+    auto issued = fixture.service->handle(token_request, {"1.0", "sync", "1.5"});
+    CHECK(issued.has_value());
+    CHECK_EQ(issued->status, 200);
+    CHECK_EQ(nlohmann::json::parse(issued->body)["uid"], 1000);
+}

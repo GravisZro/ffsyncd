@@ -261,6 +261,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     linux_uid  INTEGER NOT NULL,
     scoped_key TEXT NOT NULL,
     scoped_kid TEXT NOT NULL,
+    key_a      TEXT NOT NULL,
+    key_b      TEXT NOT NULL,
     created_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -382,7 +384,7 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(
 
         Statement select(connection.db,
                          "SELECT uid, username, email, linux_uid, scoped_key, "
-                         "scoped_kid, created_at FROM accounts WHERE uid = ?");
+                         "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
         select.bind_text(1, uid);
         if (select.next()) {
             return Account{.uid = select.column_text(0),
@@ -392,9 +394,15 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(
                                static_cast<std::uint64_t>(select.column_int64(3)),
                            .scoped_key = select.column_text(4),
                            .scoped_kid = select.column_text(5),
-                           .created_at = select.column_int64(6)};
+                           .key_a = select.column_text(6),
+                           .key_b = select.column_text(7),
+                           .created_at = select.column_int64(8)};
         }
 
+        const std::string key_a =
+            codec::base64url_encode_nopad(crypto::random_bytes(32));
+        const std::string key_b =
+            codec::base64url_encode_nopad(crypto::random_bytes(32));
         const std::string scoped_key =
             codec::base64url_encode_nopad(crypto::random_bytes(32));
         const auto key_bytes = codec::base64_decode(scoped_key);
@@ -410,14 +418,16 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(
         Statement insert(
             connection.db,
             "INSERT INTO accounts(uid, username, email, linux_uid, scoped_key, "
-            "scoped_kid, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)");
+            "scoped_kid, key_a, key_b, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)");
         insert.bind_text(1, uid);
         insert.bind_text(2, username);
         insert.bind_text(3, email);
         insert.bind_int(4, static_cast<std::int64_t>(linux_uid));
         insert.bind_text(5, scoped_key);
         insert.bind_text(6, kid);
-        insert.bind_int(7, now_seconds());
+        insert.bind_text(7, key_a);
+        insert.bind_text(8, key_b);
+        insert.bind_int(9, now_seconds());
         insert.execute();
 
         return Account{.uid = uid,
@@ -426,6 +436,8 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(
                        .linux_uid = linux_uid,
                        .scoped_key = scoped_key,
                        .scoped_kid = kid,
+                       .key_a = key_a,
+                       .key_b = key_b,
                        .created_at = now_seconds()};
     });
 }
@@ -436,7 +448,7 @@ std::expected<std::optional<FxaService::Account>, DbError> FxaService::account_b
         Connection connection = open_connection(path_, true);
         Statement select(connection.db,
                          "SELECT uid, username, email, linux_uid, scoped_key, "
-                         "scoped_kid, created_at FROM accounts WHERE uid = ?");
+                         "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
         select.bind_text(1, uid);
         if (!select.next()) {
             return std::optional<Account>{};
@@ -448,7 +460,9 @@ std::expected<std::optional<FxaService::Account>, DbError> FxaService::account_b
             .linux_uid = static_cast<std::uint64_t>(select.column_int64(3)),
             .scoped_key = select.column_text(4),
             .scoped_kid = select.column_text(5),
-            .created_at = select.column_int64(6)});
+            .key_a = select.column_text(6),
+            .key_b = select.column_text(7),
+            .created_at = select.column_int64(8)});
     });
 }
 
@@ -657,6 +671,10 @@ std::optional<http::Response> FxaService::handle(
     if (segments.size() == 2 && segments[0] == "fxa" && segments[1] == "login") {
         return handle_login(request);
     }
+    if (segments.size() == 2 && segments[0] == "fxa" &&
+        segments[1] == "cli-login") {
+        return handle_cli_login(request);
+    }
     if (segments.size() == 2 && segments[0] == "v1" && segments[1] == "profile") {
         return handle_profile(request);
     }
@@ -754,6 +772,61 @@ std::optional<http::Response> FxaService::handle_login(const http::Request& requ
                             {"session_token", *session_token},
                             {"code", *code},
                             {"state", state}});
+}
+
+std::optional<http::Response> FxaService::handle_cli_login(
+    const http::Request& request) {
+    if (request.method != http::Method::Post) {
+        return http::Response::text(405, "Method Not Allowed");
+    }
+    const auto body = nlohmann::json::parse(request.body, nullptr, false);
+    if (body.is_discarded() || !body.is_object()) {
+        return fxa_error(400, 107, "Invalid JSON body");
+    }
+    const std::string username = body.value("username", "");
+    const std::string password = body.value("password", "");
+    if (!is_valid_email_local(username) || password.empty() ||
+        authenticator_ == nullptr) {
+        return unauthorized();
+    }
+    auto identity = authenticator_->authenticate(username, password);
+    if (!identity.has_value()) {
+        return unauthorized();
+    }
+    auto account = account_for(identity->username, identity->uid);
+    if (!account.has_value()) {
+        return fxa_error(500, 999, "Account lookup failed");
+    }
+    auto session_token = create_session(account->uid);
+    if (!session_token.has_value()) {
+        return fxa_error(500, 999, "Session creation failed");
+    }
+    const std::string client_id = body.value("client_id", settings_.fxa_client_id);
+    auto access = issue_access_token(account->uid, client_id, kOldSyncScope);
+    auto refresh = issue_refresh_token(account->uid, client_id, kOldSyncScope);
+    if (!access.has_value() || !refresh.has_value()) {
+        return fxa_error(500, 999, "Token creation failed");
+    }
+
+    const auto key_b_bytes = codec::base64_decode(account->key_b);
+    std::string key_id;
+    if (key_b_bytes.has_value()) {
+        const auto digest = crypto::sha256(*key_b_bytes);
+        key_id = std::to_string(account->created_at) + "-" +
+                 codec::base64url_encode_nopad(
+                     std::span<const std::byte>(digest.data(), 16));
+    }
+
+    return http::Response::json(
+        200, nlohmann::json{{"uid", account->uid},
+                            {"email", account->email},
+                            {"session_token", *session_token},
+                            {"access_token", *access},
+                            {"refresh_token", *refresh},
+                            {"key_a", account->key_a},
+                            {"key_b", account->key_b},
+                            {"key_id", key_id},
+                            {"expires_in", kAccessTokenLifetime}});
 }
 
 std::optional<http::Response> FxaService::handle_token(const http::Request& request) {
