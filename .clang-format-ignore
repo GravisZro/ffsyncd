@@ -1,10 +1,4 @@
-# 3rd party libs
-lib/debugbreak.h
-libacm/libacm.h
-libacm/decode.c
-libacm/util.c
-
 # vendored and generated trees
-third_party/
+json/
 Testing/
 dist/

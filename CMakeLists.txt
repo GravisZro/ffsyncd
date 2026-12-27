@@ -24,8 +24,7 @@ find_path(PAM_INCLUDE_DIR security/pam_appl.h REQUIRED)
 find_library(PAM_LIBRARY pam REQUIRED)
 
 set(SYNC_JSON_INCLUDE_DIR
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/json/single_include"
-    CACHE PATH "Directory containing nlohmann/json.hpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/json/single_include")
 
 if(NOT EXISTS "${SYNC_JSON_INCLUDE_DIR}/nlohmann/json.hpp")
     message(FATAL_ERROR

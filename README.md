@@ -19,7 +19,7 @@ ffsyncd.conf.example   sample daemon configuration
 src/                   implementation, headers and entry point
 src/main.cpp           ffsyncd entry point
 tests/                 one CTest binary per component
-third_party/json/      nlohmann/json submodule
+json/                  nlohmann/json submodule
 ```
 
 Components:
