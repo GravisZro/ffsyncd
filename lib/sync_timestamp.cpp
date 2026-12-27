@@ -2,6 +2,7 @@
 
 #include "ffsync/sync_timestamp.hpp"
 
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
