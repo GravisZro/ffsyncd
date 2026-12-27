@@ -17,7 +17,7 @@ if [ "$1" = configure ]; then
 fi
 
 if [ -z "${DPKG_ROOT:-}" ] && [ ! -d /run/systemd/system ] && [ -x /etc/init.d/ffsyncd ]; then
-    update-rc.d ffsyncd defaults >/dev/null || true
+    update-rc.d ffsyncd defaults >/dev/null 2>&1 || true
     if [ -n "${2:-}" ]; then
         invoke-rc.d ffsyncd restart >/dev/null || true
     else
