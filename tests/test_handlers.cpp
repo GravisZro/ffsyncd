@@ -15,6 +15,7 @@
 #include "ffsync/auth.hpp"
 #include "ffsync/codec.hpp"
 #include "ffsync/crypto.hpp"
+#include "ffsync/fxa.hpp"
 #include "ffsync/hawk.hpp"
 #include "ffsync/handlers.hpp"
 #include "ffsync/sqlite_storage_db.hpp"
@@ -128,6 +129,20 @@ std::optional<std::string> response_header(const http::Response& response,
 
 nlohmann::json body_json(const http::Response& response) {
     return nlohmann::json::parse(response.body, nullptr, false);
+}
+
+http::Request fixture_request(http::Method method, std::string path,
+                              std::string body = {}) {
+    http::Request request;
+    request.method = method;
+    request.method_text = method == http::Method::Post ? "POST" : "GET";
+    request.path = std::move(path);
+    request.body = std::move(body);
+    request.headers.emplace_back("host", "localhost:8000");
+    if (!request.body.empty()) {
+        request.headers.emplace_back("content-type", "application/json");
+    }
+    return request;
 }
 
 }  // namespace
@@ -442,4 +457,89 @@ SYNC_TEST(handlers, declared_batch_size_is_checked) {
     auto response = fixture.app->handle(request);
     CHECK_EQ(response.status, 413);
     CHECK_EQ(body_json(response), 17);
+}
+
+SYNC_TEST(handlers, fxa_login_to_storage_chain) {
+    const std::string storage_path = unique_path("handlers-fxa-storage");
+    const std::string fxa_path = unique_path("handlers-fxa-db");
+
+    Settings settings;
+    settings.master_secret = "secret0";
+    settings.fxa_metrics_hash_secret = "secret0";
+    settings.ffsync_database_url = storage_path;
+    settings.fxa_database_url = fxa_path;
+    settings.fxa_base_url = "http://localhost:8000";
+    settings.fxa_email_domain = "example.com";
+    settings.fxa_client_id = "5882386c6d801776";
+    settings.pam_service = "syncserver-test";
+
+    auto storage = std::make_shared<SqliteStorageDb>(storage_path);
+    CHECK(storage->initialize().has_value());
+    auto authenticator = std::make_shared<StaticAuthenticator>(
+        std::map<std::string, StaticAuthenticator::Entry, std::less<>>{
+            {"alice", {.password = "hunter2", .uid = kAliceUid}},
+        });
+    auto fxa = std::make_shared<FxaService>(settings, authenticator);
+    CHECK(fxa->initialize().has_value());
+    Application app(settings, storage, authenticator, fxa);
+
+    auto page = app.handle(fixture_request(http::Method::Get, "/"));
+    CHECK_EQ(page.status, 200);
+    CHECK(page.body.find("WebChannelMessageToChrome") != std::string::npos);
+
+    auto config = app.handle(fixture_request(
+        http::Method::Get, "/.well-known/fxa-client-configuration"));
+    CHECK_EQ(config.status, 200);
+
+    const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+    const auto challenge = codec::base64url_encode_nopad(crypto::sha256(verifier));
+    const std::string login_body =
+        "username=alice&password=hunter2&client_id=5882386c6d801776"
+        "&scope=https%3A%2F%2Fidentity.mozilla.com%2Fapps%2Foldsync"
+        "&state=state123&code_challenge=" +
+        challenge + "&code_challenge_method=S256";
+    auto login = app.handle(fixture_request(http::Method::Post, "/fxa/login",
+                                            login_body));
+    CHECK_EQ(login.status, 200);
+    const auto login_json = nlohmann::json::parse(login.body);
+
+    auto token = app.handle(fixture_request(
+        http::Method::Post, "/v1/oauth/token",
+        nlohmann::json{{"grant_type", "authorization_code"},
+                       {"code", login_json["code"]},
+                       {"client_id", "5882386c6d801776"},
+                       {"code_verifier", verifier}}
+            .dump()));
+    CHECK_EQ(token.status, 200);
+    const std::string access =
+        nlohmann::json::parse(token.body)["access_token"].get<std::string>();
+
+    auto token_request = fixture_request(http::Method::Get, "/1.0/sync/1.5");
+    token_request.headers.emplace_back("authorization", "Bearer " + access);
+    auto issued = app.handle(token_request);
+    CHECK_EQ(issued.status, 200);
+    const auto issued_json = nlohmann::json::parse(issued.body);
+    CHECK_EQ(issued_json["uid"], 1000);
+
+    const std::string resource = "/1.5/1000/info/collections";
+    const std::string ts = std::to_string(std::time(nullptr));
+    const std::string normalized =
+        "hawk.1.header\n" + ts + "\nnonce1\nGET\n" + resource + "\nlocalhost\n8000\n\n\n";
+    const auto mac = crypto::hmac_sha256(
+        issued_json["key"].get<std::string>(), normalized);
+    const std::string header =
+        "Hawk id=\"" + issued_json["id"].get<std::string>() + "\", mac=\"" +
+        codec::base64_encode(mac) + "\", nonce=\"nonce1\", ts=\"" + ts + "\"";
+    auto storage_request = fixture_request(http::Method::Get, resource);
+    storage_request.headers.emplace_back("authorization", header);
+    auto storage_response = app.handle(storage_request);
+    CHECK_EQ(storage_response.status, 200);
+    CHECK_EQ(body_json(storage_response).size(), std::size_t{0});
+
+    std::error_code error;
+    for (const auto& path : {storage_path, fxa_path}) {
+        for (const auto& suffix : {"", "-wal", "-shm"}) {
+            std::filesystem::remove(path + suffix, error);
+        }
+    }
 }

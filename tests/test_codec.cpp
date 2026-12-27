@@ -52,6 +52,32 @@ SYNC_TEST(codec, base64_accepts_missing_padding) {
     CHECK_EQ(text_of(*decoded), "fooba");
 }
 
+SYNC_TEST(codec, base64url_variants) {
+    const codec::Bytes raw{std::byte{0xFB}, std::byte{0xFF}, std::byte{0x00}};
+    CHECK_EQ(codec::base64url_encode(raw), "-_8A");
+    CHECK_EQ(codec::base64url_encode_nopad(raw), "-_8A");
+
+    const codec::Bytes one{std::byte{0x66}};
+    CHECK_EQ(codec::base64url_encode(one), "Zg==");
+    CHECK_EQ(codec::base64url_encode_nopad(one), "Zg");
+
+    const auto decoded = codec::base64_decode("-_8A");
+    CHECK(decoded.has_value());
+    CHECK_EQ(text_of(*decoded), text_of(raw));
+}
+
+SYNC_TEST(codec, hex_roundtrip_and_invalid) {
+    const codec::Bytes raw{std::byte{0x00}, std::byte{0x7F}, std::byte{0xFF}};
+    CHECK_EQ(codec::hex_encode(raw), "007fff");
+
+    const auto decoded = codec::hex_decode("007FFF");
+    CHECK(decoded.has_value());
+    CHECK_EQ(text_of(*decoded), text_of(raw));
+
+    CHECK(!codec::hex_decode("abc").has_value());
+    CHECK(!codec::hex_decode("zz").has_value());
+}
+
 SYNC_TEST(codec, base64_rejects_malformed) {
     CHECK(!codec::base64_decode("a").has_value());
     CHECK(!codec::base64_decode("====").has_value());

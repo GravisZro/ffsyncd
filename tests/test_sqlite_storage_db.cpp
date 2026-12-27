@@ -370,3 +370,26 @@ SYNC_TEST(sqlite_db, expired_bsos_are_invisible) {
     CHECK(bso->has_value());
     CHECK((*bso)->expiry > 0);
 }
+
+SYNC_TEST(sqlite_db, zero_ttl_rows_are_immediately_invisible) {
+    TempDb fixture;
+    auto writer = fixture.db.open_session();
+    begin_write(*writer);
+    CHECK(writer->put_bso(make_bso(1, "ephemeral", "x", std::nullopt, 0)).has_value());
+    CHECK(writer->commit().has_value());
+
+    auto reader = fixture.db.open_session();
+    begin_read(*reader);
+    auto bso = reader->get_bso(1, "bookmarks", "ephemeral");
+    CHECK(bso.has_value());
+    CHECK(!bso->has_value());
+
+    GetBsosParams params{.user_id = 1, .collection = "bookmarks"};
+    auto ids = reader->get_bso_ids(params);
+    CHECK(ids.has_value());
+    CHECK(ids->items.empty());
+
+    auto counts = reader->get_collection_counts(1);
+    CHECK(counts.has_value());
+    CHECK(!counts->contains("bookmarks"));
+}
