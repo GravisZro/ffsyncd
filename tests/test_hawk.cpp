@@ -10,7 +10,7 @@
 
 using namespace ffsync;
 
-static constexpr std::int64_t kNow = 1'700'000'000;
+static constexpr std::int64_t kNow = 1700000000;
 
 static std::string make_header(std::string_view id, std::string_view key, std::string_view method,
                                std::string_view host, std::uint16_t port, std::string_view resource,
@@ -31,7 +31,7 @@ static std::string make_header(std::string_view id, std::string_view key, std::s
          std::string(ts) + "\"";
 }
 
-hawk::MakeTokenPlaintext plaintext(std::uint64_t expires = 2'000'000'000) {
+static hawk::MakeTokenPlaintext plaintext(std::uint64_t expires = 2000000000) {
   return hawk::MakeTokenPlaintext{
       .node = "https://sync.example.com",
       .fxa_kid = "0000000000001-qqo",
@@ -71,7 +71,7 @@ SYNC_TEST(hawk, tampered_mac_is_rejected) {
 
 SYNC_TEST(hawk, expired_token_is_rejected) {
   const std::string master = "secret0";
-  auto token = hawk::make_token(plaintext(1'600'000'000), master);
+  auto token = hawk::make_token(plaintext(1600000000), master);
   CHECK(token.has_value());
   const auto header =
       make_header(token->id, token->derived_secret, "GET", "sync.example.com", 443, "/1.5/1000/storage/x");

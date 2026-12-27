@@ -10,7 +10,7 @@
 
 using namespace ffsync;
 
-crypto::Bytes hex(std::string_view text) {
+static crypto::Bytes hex(std::string_view text) {
   auto decoded = codec::hex_decode(text);
   CHECK(decoded.has_value());
   return *decoded;

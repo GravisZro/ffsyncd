@@ -18,13 +18,13 @@
 namespace ffsync {
 
 struct ServerLimits {
-  std::uint32_t max_post_bytes = 2'621'440;
+  std::uint32_t max_post_bytes = 2621440;
   std::uint32_t max_post_records = 100;
-  std::uint32_t max_record_payload_bytes = 2'621'440;
-  std::uint32_t max_request_bytes = 2'625'536;
-  std::uint32_t max_total_bytes = 262'144'000;
-  std::uint32_t max_total_records = 10'000;
-  std::uint64_t max_quota_limit = 2'097'152'000;
+  std::uint32_t max_record_payload_bytes = 2621440;
+  std::uint32_t max_request_bytes = 2625536;
+  std::uint32_t max_total_bytes = 262144000;
+  std::uint32_t max_total_records = 10000;
+  std::uint64_t max_quota_limit = 2097152000;
 
   [[nodiscard]] nlohmann::json to_json() const;
 };

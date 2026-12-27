@@ -79,7 +79,7 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     if (!parsed.has_value()) {
       return parsed.error();
     }
-    if (*parsed > 1'000'000) {
+    if (*parsed > 1000000) {
       return "invalid value for " + std::string(key) + ": " + std::string(value);
     }
     settings.fastcgi_listen_fd = static_cast<int>(*parsed);

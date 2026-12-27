@@ -64,9 +64,9 @@ private:
 
 SYNC_TEST(settings, defaults_match_protocol_limits) {
   const Settings settings = Settings::defaults();
-  CHECK_EQ(settings.limits.max_post_bytes, std::uint32_t{2'621'440});
+  CHECK_EQ(settings.limits.max_post_bytes, std::uint32_t{2621440});
   CHECK_EQ(settings.limits.max_post_records, std::uint32_t{100});
-  CHECK_EQ(settings.limits.max_total_records, std::uint32_t{10'000});
+  CHECK_EQ(settings.limits.max_total_records, std::uint32_t{10000});
   CHECK_EQ(settings.fastcgi_socket, "/run/ffsyncd/ffsyncd.sock");
   CHECK_EQ(settings.ffsync_database_url, "/var/lib/ffsyncd/sync.sqlite3");
   CHECK_EQ(settings.fxa_database_url, "/var/lib/ffsyncd/fxa.sqlite3");
@@ -77,9 +77,9 @@ SYNC_TEST(settings, defaults_match_protocol_limits) {
 SYNC_TEST(settings, limits_json_shape) {
   const Settings settings = Settings::defaults();
   const auto document = nlohmann::json::parse(settings.limits_json());
-  CHECK_EQ(document["max_post_bytes"].get<int>(), 2'621'440);
+  CHECK_EQ(document["max_post_bytes"].get<int>(), 2621440);
   CHECK_EQ(document["max_post_records"].get<int>(), 100);
-  CHECK_EQ(document["max_quota_limit"].get<std::uint64_t>(), 2'097'152'000ULL);
+  CHECK_EQ(document["max_quota_limit"].get<std::uint64_t>(), 2097152000ULL);
 }
 
 SYNC_TEST(settings, config_file_reads_values) {

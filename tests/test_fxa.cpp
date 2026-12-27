@@ -222,7 +222,7 @@ SYNC_TEST(fxa, token_server_issues_hawk_credentials) {
       "Hawk id=\"" + id + "\", mac=\"" + codec::base64_encode(mac) + "\", nonce=\"nonce1\", ts=\"" + ts + "\"";
 
   auto payload = hawk::authenticate(header, "GET", "sync.example.com", 443, resource, fixture.settings.master_secret,
-                                    1'700'000'000, 52LL * 7 * 24 * 3600);
+                                    1700000000, 52LL * 7 * 24 * 3600);
   CHECK(payload.has_value());
   CHECK_EQ(payload->uid, std::uint64_t{1000});
 }

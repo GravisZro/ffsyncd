@@ -45,9 +45,9 @@ static void begin_read(DbSession &session) {
   CHECK(begun.has_value());
 }
 
-PutBsoParams make_bso(std::uint64_t user_id, std::string id, std::optional<std::string> payload,
-                      std::optional<std::int32_t> sortindex = std::nullopt,
-                      std::optional<std::uint32_t> ttl = std::nullopt) {
+static PutBsoParams make_bso(std::uint64_t user_id, std::string id, std::optional<std::string> payload,
+                             std::optional<std::int32_t> sortindex = std::nullopt,
+                             std::optional<std::uint32_t> ttl = std::nullopt) {
   return PutBsoParams{
       .user_id = user_id,
       .collection = "bookmarks",

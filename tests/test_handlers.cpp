@@ -103,7 +103,7 @@ struct AppFixture {
   }
 };
 
-std::optional<std::string> response_header(const http::Response &response, std::string_view name) {
+static std::optional<std::string> response_header(const http::Response &response, std::string_view name) {
   std::string lowered(name);
   for (auto &c : lowered) {
     c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -120,11 +120,11 @@ std::optional<std::string> response_header(const http::Response &response, std::
   return std::nullopt;
 }
 
-nlohmann::json body_json(const http::Response &response) {
+static nlohmann::json body_json(const http::Response &response) {
   return nlohmann::json::parse(response.body, nullptr, false);
 }
 
-http::Request fixture_request(http::Method method, std::string path, std::string body = {}) {
+static http::Request fixture_request(http::Method method, std::string path, std::string body = {}) {
   http::Request request;
   request.method = method;
   request.method_text = method == http::Method::Post ? "POST" : "GET";

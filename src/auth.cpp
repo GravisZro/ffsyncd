@@ -90,7 +90,7 @@ static std::expected<std::uint64_t, ApiError> linux_uid(std::string_view usernam
   const std::string name(username);
   long suggested = ::sysconf(_SC_GETPW_R_SIZE_MAX);
   if (suggested < 0) {
-    suggested = 16'384;
+    suggested = 16384;
   }
 
   std::vector<char> buffer(static_cast<std::size_t>(suggested));

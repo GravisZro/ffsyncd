@@ -8,7 +8,7 @@
 
 using namespace ffsync;
 
-codec::Bytes bytes_of(std::string_view text) {
+static codec::Bytes bytes_of(std::string_view text) {
   codec::Bytes bytes;
   for (const char c : text) {
     bytes.push_back(static_cast<std::byte>(static_cast<unsigned char>(c)));

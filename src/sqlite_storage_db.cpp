@@ -21,10 +21,10 @@
 
 namespace ffsync {
 
-static constexpr std::int64_t kDefaultBsoTtl = 2'100'000'000;
-static constexpr std::int64_t kMaxTtl = 2'100'000'000;
+static constexpr std::int64_t kDefaultBsoTtl = 2100000000;
+static constexpr std::int64_t kMaxTtl = 2100000000;
 static constexpr std::int64_t kBatchLifetime = 2 * 60 * 60 * 1000;
-static constexpr std::int64_t kDefaultLimit = 10'000;
+static constexpr std::int64_t kDefaultLimit = 10000;
 static constexpr std::int64_t kTombstoneCollection = 0;
 static constexpr std::int64_t kFirstCustomCollectionId = 101;
 

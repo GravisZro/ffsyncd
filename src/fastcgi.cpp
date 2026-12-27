@@ -19,7 +19,7 @@
 
 namespace ffsync::fastcgi {
 
-static constexpr std::size_t kMaxRecordContent = 65'535;
+static constexpr std::size_t kMaxRecordContent = 65535;
 static constexpr std::size_t kRecordHeaderSize = 8;
 static constexpr std::uint8_t kVersion = 1;
 static constexpr std::uint16_t kResponderRole = 1;

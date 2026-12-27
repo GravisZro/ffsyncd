@@ -21,9 +21,9 @@
 namespace ffsync {
 
 static constexpr double kOneKilobyte = 1024.0;
-static constexpr std::int32_t kMaxSortindex = 999'999'999;
-static constexpr std::int32_t kMinSortindex = -999'999'999;
-static constexpr std::uint32_t kMaxTtl = 999'999'999;
+static constexpr std::int32_t kMaxSortindex = 999999999;
+static constexpr std::int32_t kMinSortindex = -999999999;
+static constexpr std::uint32_t kMaxTtl = 999999999;
 static constexpr std::size_t kMaxIdLength = 64;
 static constexpr std::size_t kMaxCollectionLength = 32;
 static constexpr std::size_t kMaxIdsPerRequest = 100;
