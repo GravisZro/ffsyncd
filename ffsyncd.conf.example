@@ -1,0 +1,32 @@
+# ffsyncd configuration file.
+#
+# Install as /etc/ffsyncd.conf and keep it readable only by the service user:
+#   sudo install -m 0600 ffsyncd.conf.example /etc/ffsyncd.conf
+#
+# The master secret signs tokenlib/HAWK tokens. Changing it invalidates all
+# issued HAWK tokens. Generate one with:
+#   head -c 32 /dev/urandom | base64
+master_secret = CHANGE_ME
+
+# FastCGI listening socket and permissions.
+fastcgi_socket = /run/ffsyncd/ffsyncd.sock
+fastcgi_socket_mode = 0660
+
+# Persistent storage.
+ffsync_database_url = /var/lib/ffsyncd/sync.sqlite3
+fxa_database_url = /var/lib/ffsyncd/fxa.sqlite3
+
+# PAM service name. The host must provide /etc/pam.d/<name>.
+pam_service = syncserver
+
+# Public FxA-compatible root URL.
+fxa_base_url = https://sync.example.com
+fxa_email_domain = example.com
+# fxa_client_id = 5882386c6d801776
+# token_duration = 3600
+
+# Optional tuning.
+# worker_threads = 4
+# enable_quota = false
+# enforce_quota = false
+# require_collection_delete_confirmation = false

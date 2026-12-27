@@ -55,6 +55,13 @@ std::expected<void, std::string> SyncServer::initialize() {
     return {};
 }
 
+std::expected<void, std::string> SyncServer::bind() {
+    if (fastcgi_ == nullptr) {
+        return std::unexpected("server not initialized");
+    }
+    return fastcgi_->bind();
+}
+
 std::expected<void, std::string> SyncServer::run() {
     if (fastcgi_ == nullptr) {
         return std::unexpected("server not initialized");

@@ -42,7 +42,14 @@ SYNC_TEST(jwe, tampering_is_rejected) {
     CHECK(compact.has_value());
 
     std::string tampered = *compact;
-    tampered.back() = tampered.back() == 'A' ? 'B' : 'A';
+    // Flip a character in the authentication tag. The first character of the
+    // last segment always changes the decoded bytes; flipping the final
+    // base64 character can leave the decoded bytes unchanged because of
+    // unused padding bits.
+    const auto tag_start = tampered.rfind('.');
+    CHECK(tag_start != std::string::npos);
+    char& first_tag_char = tampered[tag_start + 1];
+    first_tag_char = first_tag_char == 'A' ? 'B' : 'A';
     CHECK(!jwe::decrypt(tampered, keypair->private_jwk).has_value());
 }
 

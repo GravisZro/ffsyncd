@@ -39,6 +39,8 @@ add_library(ffsync_core STATIC
     lib/errors.cpp
     lib/sync_timestamp.cpp
     lib/settings.cpp
+    lib/cli.cpp
+    lib/daemon.cpp
     lib/http.cpp
     lib/fastcgi.cpp
     lib/auth.cpp

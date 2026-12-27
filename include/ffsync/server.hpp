@@ -23,6 +23,9 @@ class SyncServer {
     SyncServer& operator=(const SyncServer&) = delete;
 
     [[nodiscard]] std::expected<void, std::string> initialize();
+    // Create or adopt the FastCGI listening socket without serving requests.
+    // Useful before daemonizing so bind errors are reported to the terminal.
+    [[nodiscard]] std::expected<void, std::string> bind();
     [[nodiscard]] std::expected<void, std::string> run();
     void shutdown();
 

@@ -449,9 +449,11 @@ void Server::serve() {
 }
 
 std::expected<void, std::string> Server::run() {
-    auto result = bind();
-    if (!result.has_value()) {
-        return result;
+    if (listen_fd_.load() < 0) {
+        auto result = bind();
+        if (!result.has_value()) {
+            return result;
+        }
     }
     serve();
     return {};

@@ -13,6 +13,7 @@ built-in token server for HAWK credentials, and then syncs normally.
 
 ```
 CMakeLists.txt
+ffsyncd.conf.example   sample daemon configuration
 include/ffsync/   public headers
 lib/                   implementation
 apps/                  ffsyncd entry point
@@ -36,6 +37,7 @@ Components:
 - `sqlite_storage_db` — collections, BSOs, batches, quota.
 - `handlers` — Sync 1.5 protocol endpoints (HAWK or Basic auth).
 - `settings` / `server` — configuration and process wiring.
+- `cli` / `daemon` — `-d`/`-c` option parsing and POSIX daemonization.
 
 ## Build and test
 
@@ -160,7 +162,32 @@ SYNC_AUTH__PAM_SERVICE=syncserver \
 ./build/ffsyncd
 ```
 
+Or run as a daemon using a configuration file:
+
+```bash
+sudo install -m 0600 ffsyncd.conf.example /etc/ffsyncd.conf
+sudo ./build/ffsyncd -d
+```
+
+`-d` detaches from the terminal and reads `/etc/ffsyncd.conf` by default. Use
+`-c FILE` to read a different file. The file uses simple `key = value` lines;
+`master_secret` is required. Both friendly names (`fastcgi_socket`) and
+environment-style names (`SYNC_FASTCGI__SOCKET`) are accepted. Environment
+variables override values from the file.
+
+The listening socket is created before the process detaches, so bind and
+configuration errors are reported to the terminal. Standard input, output and
+error are redirected to `/dev/null` after daemonizing; use the front-end web
+server or a service manager for logging. The daemon keeps its working
+directory, so use absolute paths for the socket and database files.
+
 ## Configuration
+
+Every setting can be provided as a `SYNC_*` environment variable or as a
+`key = value` line in `/etc/ffsyncd.conf` (or the file passed with `-c`).
+Friendly config keys omit the `SYNC_` prefix and use lower case, for example
+`master_secret`, `fastcgi_socket`, `ffsync_database_url` and
+`fxa_base_url`. Environment variables take precedence over the file.
 
 | Variable | Default | Purpose |
 |---|---|---|

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <expected>
 #include <string>
+#include <string_view>
 
 #include <nlohmann/json.hpp>
 
@@ -61,6 +62,15 @@ struct Settings {
 
     [[nodiscard]] static Settings defaults();
     [[nodiscard]] static std::expected<Settings, std::string> from_env();
+    // Load a simple key=value configuration file. Both friendly names
+    // (master_secret) and environment-style names (SYNC_MASTER_SECRET) are
+    // accepted.
+    [[nodiscard]] static std::expected<Settings, std::string> from_config_file(
+        std::string_view path);
+    // Load the configuration file first, then apply SYNC_* environment
+    // overrides. Environment variables win.
+    [[nodiscard]] static std::expected<Settings, std::string> from_env_and_config_file(
+        std::string_view path);
 
     [[nodiscard]] std::string limits_json() const;
 };
