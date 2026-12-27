@@ -1,0 +1,15 @@
+# Defaults for the ffsyncd SysV init script.
+#
+# The systemd unit does not read this file; it uses /etc/ffsyncd.conf
+# directly. Edit these values if you run ffsyncd under sysvinit.
+
+# Configuration file passed to ffsyncd -c.
+CONFIG=/etc/ffsyncd.conf
+
+# Service account and group. The group must be able to access the FastCGI
+# socket (normally the web server group).
+DAEMON_USER=ffsyncd
+DAEMON_GROUP=www-data
+
+# Additional command-line options.
+DAEMON_OPTS=""

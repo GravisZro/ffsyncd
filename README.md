@@ -78,6 +78,15 @@ configuration file is preserved. To regenerate it explicitly:
 sudo ffsyncd-configure --force
 ```
 
+For systems without systemd the package also installs a SysV init script at
+`/etc/init.d/ffsyncd` with defaults in `/etc/default/ffsyncd`:
+
+```bash
+sudo service ffsyncd start
+sudo service ffsyncd status
+sudo service ffsyncd stop
+```
+
 The package build dependencies are `debhelper`, `cmake`, `ninja-build`,
 `libsqlite3-dev`, `libpam0g-dev` and `libssl-dev`.
 

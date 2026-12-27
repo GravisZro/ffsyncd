@@ -1,0 +1,119 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          ffsyncd
+# Required-Start:    $local_fs $remote_fs $network
+# Required-Stop:     $local_fs $remote_fs $network
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: ffsyncd Sync storage and FxA provider
+# Description:       Firefox Sync storage server with a PAM-backed FxA
+#                    provider, running as a FastCGI responder.
+### END INIT INFO
+
+PATH=/sbin:/usr/sbin:/bin:/usr/bin
+NAME=ffsyncd
+DESC="ffsyncd Sync storage and FxA provider"
+DAEMON=/usr/bin/ffsyncd
+CONFIG=/etc/ffsyncd.conf
+PIDFILE=/run/ffsyncd/ffsyncd.pid
+RUNDIR=/run/ffsyncd
+STATEDIR=/var/lib/ffsyncd
+DAEMON_USER=ffsyncd
+DAEMON_GROUP=www-data
+DAEMON_OPTS=""
+
+[ -r /etc/default/ffsyncd ] && . /etc/default/ffsyncd
+
+. /lib/lsb/init-functions
+
+[ -x "$DAEMON" ] || exit 0
+
+is_running() {
+    start-stop-daemon --status --quiet --pidfile "$PIDFILE" --exec "$DAEMON"
+}
+
+do_start() {
+    if is_running; then
+        return 0
+    fi
+
+    if [ ! -r "$CONFIG" ]; then
+        log_failure_msg "configuration file $CONFIG is not readable"
+        return 1
+    fi
+
+    install -d -o "$DAEMON_USER" -g "$DAEMON_GROUP" -m 0750 \
+        "$RUNDIR" "$STATEDIR" || return 1
+
+    # shellcheck disable=SC2086
+    start-stop-daemon --start --quiet --background --make-pidfile \
+        --pidfile "$PIDFILE" \
+        --chuid "$DAEMON_USER:$DAEMON_GROUP" \
+        --output /dev/null \
+        --exec "$DAEMON" -- -c "$CONFIG" $DAEMON_OPTS || return 1
+
+    i=0
+    while [ "$i" -lt 10 ]; do
+        if is_running; then
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+
+    log_failure_msg "$NAME failed to start"
+    rm -f "$PIDFILE"
+    return 1
+}
+
+do_stop() {
+    start-stop-daemon --stop --quiet --oknodo --retry=TERM/30/KILL/5 \
+        --pidfile "$PIDFILE" --exec "$DAEMON" --remove-pidfile
+}
+
+case "$1" in
+    start)
+        log_daemon_msg "Starting $DESC" "$NAME"
+        if do_start; then
+            log_end_msg 0
+        else
+            log_end_msg 1
+        fi
+        ;;
+    stop)
+        log_daemon_msg "Stopping $DESC" "$NAME"
+        if do_stop; then
+            log_end_msg 0
+        else
+            log_end_msg 1
+        fi
+        ;;
+    restart)
+        log_daemon_msg "Restarting $DESC" "$NAME"
+        do_stop || true
+        if do_start; then
+            log_end_msg 0
+        else
+            log_end_msg 1
+        fi
+        ;;
+    reload|force-reload)
+        log_daemon_msg "Reloading $DESC" "$NAME"
+        do_stop || true
+        if do_start; then
+            log_end_msg 0
+        else
+            log_end_msg 1
+        fi
+        ;;
+    status)
+        status_of_proc -p "$PIDFILE" "$DAEMON" "$NAME"
+        exit $?
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|reload|force-reload|status}" >&2
+        exit 1
+        ;;
+esac
+
+exit 0
