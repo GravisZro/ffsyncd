@@ -1,0 +1,23 @@
+[Unit]
+Description=ffsyncd Firefox Sync storage and FxA provider
+After=network.target
+
+[Service]
+Type=simple
+User=ffsyncd
+Group=www-data
+SupplementaryGroups=shadow
+RuntimeDirectory=ffsyncd
+RuntimeDirectoryMode=0750
+StateDirectory=ffsyncd
+StateDirectoryMode=0750
+ExecStart=/usr/bin/ffsyncd -c /etc/ffsyncd.conf
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

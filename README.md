@@ -51,6 +51,36 @@ ctest --test-dir build --output-on-failure
 Dependencies: C++23 compiler (GCC 14+ / Clang 18+), CMake 3.25+, SQLite3,
 OpenSSL (crypto primitives only), PAM (`libpam-dev`), pthreads.
 
+## Debian package
+
+Build an installable `.deb` with:
+
+```bash
+./scripts/build-deb.sh
+# writes dist/ffsyncd_0.1.0_amd64.deb
+```
+
+The script builds from a temporary copy of the tree with
+`dpkg-buildpackage -us -uc -b`; the packaging files are under `debian/`.
+Build on the target Debian release because the binary links the host libc and
+OpenSSL. Install it with:
+
+```bash
+sudo apt install ./dist/ffsyncd_0.1.0_amd64.deb
+```
+
+The package creates the `ffsyncd` system user, installs the systemd unit, and
+runs `/usr/sbin/ffsyncd-configure` during configuration. That script writes
+`/etc/ffsyncd.conf` with a freshly generated `master_secret`; an existing
+configuration file is preserved. To regenerate it explicitly:
+
+```bash
+sudo ffsyncd-configure --force
+```
+
+The package build dependencies are `debhelper`, `cmake`, `ninja-build`,
+`libsqlite3-dev`, `libpam0g-dev` and `libssl-dev`.
+
 Test binaries:
 
 ```
@@ -144,36 +174,26 @@ server {
         fastcgi_param SCRIPT_NAME "";
         # Firefox sends the WebChannel messages and FxA requests here.
         fastcgi_param HTTP_AUTHORIZATION $http_authorization;
-        fastcgi_pass unix:/run/ffsyncd.sock;
+        fastcgi_pass unix:/run/ffsyncd/ffsyncd.sock;
     }
 }
 ```
 
-Run:
-
-```bash
-SYNC_FASTCGI__SOCKET=/run/ffsyncd.sock \
-SYNC_ffsync__DATABASE_URL=/var/lib/ffsyncd/sync.sqlite3 \
-SYNC_FXA__DATABASE_URL=/var/lib/ffsyncd/fxa.sqlite3 \
-SYNC_FXA__BASE_URL=https://sync.example.com \
-SYNC_FXA__EMAIL_DOMAIN=example.com \
-SYNC_MASTER_SECRET="$(head -c 32 /dev/urandom | base64)" \
-SYNC_AUTH__PAM_SERVICE=syncserver \
-./build/ffsyncd
-```
-
-Or run as a daemon using a configuration file:
+Create the configuration file, then run in the foreground or as a daemon:
 
 ```bash
 sudo install -m 0600 ffsyncd.conf.example /etc/ffsyncd.conf
-sudo ./build/ffsyncd -d
+sudoedit /etc/ffsyncd.conf          # set master_secret and site paths
+sudo install -d -o www-data -g www-data /var/lib/ffsyncd /run/ffsyncd
+
+sudo ./build/ffsyncd                # foreground
+sudo ./build/ffsyncd -d             # daemon
 ```
 
-`-d` detaches from the terminal and reads `/etc/ffsyncd.conf` by default. Use
-`-c FILE` to read a different file. The file uses simple `key = value` lines;
-`master_secret` is required. Both friendly names (`fastcgi_socket`) and
-environment-style names (`SYNC_FASTCGI__SOCKET`) are accepted. Environment
-variables override values from the file.
+`ffsyncd` always reads `/etc/ffsyncd.conf` unless `-c FILE` is given. `-d`
+detaches from the terminal. The file uses simple `key = value` lines and
+`master_secret` is required. Configuration values are never read from
+environment variables.
 
 The listening socket is created before the process detaches, so bind and
 configuration errors are reported to the terminal. Standard input, output and
@@ -183,30 +203,43 @@ directory, so use absolute paths for the socket and database files.
 
 ## Configuration
 
-Every setting can be provided as a `SYNC_*` environment variable or as a
-`key = value` line in `/etc/ffsyncd.conf` (or the file passed with `-c`).
-Friendly config keys omit the `SYNC_` prefix and use lower case, for example
-`master_secret`, `fastcgi_socket`, `ffsync_database_url` and
-`fxa_base_url`. Environment variables take precedence over the file.
+Settings come only from the configuration file. Each line is `key = value`;
+blank lines and lines beginning with `#` or `;` are ignored. Values may be
+quoted, and base64 secrets keep their `=` padding.
 
-| Variable | Default | Purpose |
+| Key | Default | Purpose |
 |---|---|---|
-| `SYNC_FASTCGI__SOCKET` | `syncserver.sock` | Unix socket to create |
-| `SYNC_FASTCGI__LISTEN_FD` | unset | Adopt an inherited listening descriptor |
-| `SYNC_FASTCGI__SOCKET_MODE` | `0660` | Socket permissions (octal) |
-| `SYNC_ffsync__DATABASE_URL` | `ffsync.sqlite3` | Sync data |
-| `SYNC_FXA__DATABASE_URL` | `fxa.sqlite3` | Accounts, sessions, OAuth |
-| `SYNC_FXA__BASE_URL` | `http://localhost:8000` | Public root URL |
-| `SYNC_FXA__EMAIL_DOMAIN` | `example.com` | Suffix for FxA emails |
-| `SYNC_FXA__CLIENT_ID` | Firefox desktop ID | Expected OAuth client |
-| `SYNC_FXA__TOKEN_DURATION` | `3600` | HAWK token lifetime (seconds) |
-| `SYNC_MASTER_SECRET` | required | tokenlib/HAWK signing secret |
-| `SYNC_AUTH__PAM_SERVICE` | `syncserver` | PAM service name |
-| `SYNC_WORKER_THREADS` | CPU count | FastCGI workers |
-| `SYNC_ffsync__ENABLE_QUOTA` | `false` | Track per-user usage |
-| `SYNC_ffsync__ENFORCE_QUOTA` | `false` | Reject writes over the limit |
-| `SYNC_ffsync__LIMITS__*` | protocol defaults | Request limits |
-| `SYNC_ffsync__REQUIRE_COLLECTION_DELETE_CONFIRMATION` | `false` | Require `X-Confirm-Delete: 1` |
+| `master_secret` | required | tokenlib/HAWK signing secret |
+| `fastcgi_socket` | `/run/ffsyncd/ffsyncd.sock` | Unix socket to create |
+| `fastcgi_listen_fd` | unset | Adopt an inherited listening descriptor |
+| `fastcgi_socket_mode` | `0660` | Socket permissions (octal) |
+| `ffsync_database_url` | `/var/lib/ffsyncd/sync.sqlite3` | Sync SQLite database |
+| `fxa_database_url` | `/var/lib/ffsyncd/fxa.sqlite3` | Accounts/OAuth SQLite database |
+| `pam_service` | `syncserver` | PAM service name |
+| `fxa_base_url` | `http://localhost:8000` | Public root URL |
+| `fxa_email_domain` | `example.com` | Suffix for FxA emails |
+| `fxa_client_id` | Firefox desktop ID | Expected OAuth client |
+| `fxa_metrics_hash_secret` | `master_secret` | Metrics hash secret |
+| `token_duration` | `3600` | HAWK token lifetime (seconds) |
+| `worker_threads` | CPU count | FastCGI workers |
+| `enable_quota` | `false` | Track per-user usage |
+| `enforce_quota` | `false` | Reject writes over the limit |
+| `require_collection_delete_confirmation` | `false` | Require `X-Confirm-Delete: 1` |
+| `max_post_bytes`, `max_post_records`, `max_record_payload_bytes`, `max_request_bytes`, `max_total_bytes`, `max_total_records`, `max_quota_limit` | protocol defaults | Request limits |
+
+`ffsync_database_path` and `fxa_database_path` are accepted as aliases
+for the two database settings. The SQLite parent directory must exist and be
+writable by the service user; with systemd, `StateDirectory=ffsyncd` creates
+`/var/lib/ffsyncd`.
+
+`/usr/sbin/ffsyncd-configure` generates a complete configuration file with a
+random 32-byte base64 `master_secret`:
+
+```bash
+sudo ffsyncd-configure                 # create /etc/ffsyncd.conf
+sudo ffsyncd-configure --force         # replace it with a new secret
+sudo ffsyncd-configure -c /tmp/test.conf
+```
 
 ## Storage protocol notes
 
@@ -241,8 +274,10 @@ timeout are enabled; schemas are created at startup.
   enforced. Access tokens are stored as SHA-256 hashes.
 - Scoped keys are generated per account and delivered only as JWE encrypted to
   Firefox's ephemeral `keys_jwk`.
-- `SYNC_MASTER_SECRET` must be stable: changing it invalidates all issued HAWK
-  tokens (clients recover by requesting a new token).
+- `master_secret` must be stable: changing it invalidates all issued HAWK
+  tokens (clients recover by requesting a new token). Keep the configuration
+  file mode `0600` (or `0640` with a restricted service group) because it
+  contains the secret.
 
 ## Current limitations
 

@@ -1,0 +1,5 @@
+ffsyncd (0.1.0) unstable; urgency=medium
+
+  * Initial Debian packaging.
+
+ -- ffsyncd maintainers <maintainers@example.com>  Sun, 27 Dec 2026 00:00:00 +0000

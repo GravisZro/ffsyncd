@@ -29,7 +29,7 @@ SYNC_TEST(cli, defaults_to_foreground_without_config) {
     CHECK(!options->config_path.has_value());
 }
 
-SYNC_TEST(cli, daemon_uses_default_config_path_later) {
+SYNC_TEST(cli, default_config_path_is_etc) {
     auto options = parse({"ffsyncd", "-d"});
     CHECK(options.has_value());
     CHECK(options->daemon);

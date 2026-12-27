@@ -35,7 +35,7 @@ std::string cli_usage() {
     return "usage: ffsyncd [-d] [-c FILE]\n"
            "  -d, --daemon        detach and run in the background\n"
            "  -c, --config FILE   read configuration from FILE\n"
-           "                      (default: /etc/ffsyncd.conf with -d)\n"
+           "                      (default: /etc/ffsyncd.conf)\n"
            "  -h, --help          show this help\n";
 }
 

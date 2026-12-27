@@ -20,7 +20,7 @@ SyncServer::~SyncServer() {
 
 std::expected<void, std::string> SyncServer::initialize() {
     if (settings_.master_secret.empty()) {
-        return std::unexpected("SYNC_MASTER_SECRET must be set");
+        return std::unexpected("master_secret must be set in the configuration file");
     }
 
     auto storage = std::make_shared<SqliteStorageDb>(

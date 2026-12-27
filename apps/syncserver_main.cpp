@@ -38,13 +38,11 @@ int main(int argc, char* argv[]) {
     }
 
     std::optional<std::string> config_path = options->config_path;
-    if (options->daemon && !config_path.has_value()) {
+    if (!config_path.has_value()) {
         config_path = std::string(ffsync::kDefaultConfigPath);
     }
 
-    auto settings = config_path.has_value()
-                        ? ffsync::Settings::from_env_and_config_file(*config_path)
-                        : ffsync::Settings::from_env();
+    auto settings = ffsync::Settings::from_config_file(*config_path);
     if (!settings.has_value()) {
         std::fprintf(stderr, "configuration error: %s\n", settings.error().c_str());
         return 1;

@@ -5,34 +5,16 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
-#include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <initializer_list>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <utility>
 
 namespace ffsync {
 namespace {
-
-std::optional<std::string> env(std::string_view name) {
-    const std::string key(name);
-    if (const char* value = std::getenv(key.c_str()); value != nullptr) {
-        return std::string(value);
-    }
-    return std::nullopt;
-}
-
-std::optional<std::string> env_first(std::initializer_list<std::string_view> names) {
-    for (const auto name : names) {
-        if (auto value = env(name); value.has_value() && !value->empty()) {
-            return value;
-        }
-    }
-    return std::nullopt;
-}
 
 std::expected<std::uint64_t, std::string> parse_unsigned(std::string_view name,
                                                          std::string_view text) {
@@ -81,15 +63,11 @@ std::string unquote(std::string value) {
 
 std::optional<std::string> apply_config_value(Settings& settings, std::string_view key,
                                               std::string_view value) {
-    const auto matches = [key](std::string_view friendly, std::string_view env_name) {
-        return key == friendly || key == env_name;
-    };
-
-    if (matches("master_secret", "SYNC_MASTER_SECRET")) {
+    if (key == "master_secret") {
         settings.master_secret = value;
         return std::nullopt;
     }
-    if (matches("worker_threads", "SYNC_WORKER_THREADS")) {
+    if (key == "worker_threads") {
         auto parsed = parse_unsigned(key, value);
         if (!parsed.has_value()) {
             return parsed.error();
@@ -97,11 +75,11 @@ std::optional<std::string> apply_config_value(Settings& settings, std::string_vi
         settings.worker_threads = static_cast<std::size_t>(*parsed);
         return std::nullopt;
     }
-    if (matches("fastcgi_socket", "SYNC_FASTCGI__SOCKET")) {
+    if (key == "fastcgi_socket") {
         settings.fastcgi_socket = value;
         return std::nullopt;
     }
-    if (matches("fastcgi_listen_fd", "SYNC_FASTCGI__LISTEN_FD")) {
+    if (key == "fastcgi_listen_fd") {
         auto parsed = parse_unsigned(key, value);
         if (!parsed.has_value()) {
             return parsed.error();
@@ -112,7 +90,7 @@ std::optional<std::string> apply_config_value(Settings& settings, std::string_vi
         settings.fastcgi_listen_fd = static_cast<int>(*parsed);
         return std::nullopt;
     }
-    if (matches("fastcgi_socket_mode", "SYNC_FASTCGI__SOCKET_MODE")) {
+    if (key == "fastcgi_socket_mode") {
         unsigned long mode = 0;
         try {
             mode = std::stoul(std::string(value), nullptr, 8);
@@ -125,36 +103,36 @@ std::optional<std::string> apply_config_value(Settings& settings, std::string_vi
         settings.fastcgi_socket_mode = static_cast<unsigned>(mode);
         return std::nullopt;
     }
-    if (matches("ffsync_database_url", "SYNC_ffsync__DATABASE_URL") ||
-        key == "DATABASE_URL") {
+    if (key == "ffsync_database_url" || key == "ffsync_database_path" ||
+        key == "sync_database_path") {
         settings.ffsync_database_url = value;
         return std::nullopt;
     }
-    if (matches("fxa_database_url", "SYNC_FXA__DATABASE_URL")) {
+    if (key == "fxa_database_url" || key == "fxa_database_path") {
         settings.fxa_database_url = value;
         return std::nullopt;
     }
-    if (matches("pam_service", "SYNC_AUTH__PAM_SERVICE")) {
+    if (key == "pam_service") {
         settings.pam_service = value;
         return std::nullopt;
     }
-    if (matches("fxa_base_url", "SYNC_FXA__BASE_URL")) {
+    if (key == "fxa_base_url") {
         settings.fxa_base_url = value;
         return std::nullopt;
     }
-    if (matches("fxa_email_domain", "SYNC_FXA__EMAIL_DOMAIN")) {
+    if (key == "fxa_email_domain") {
         settings.fxa_email_domain = value;
         return std::nullopt;
     }
-    if (matches("fxa_client_id", "SYNC_FXA__CLIENT_ID")) {
+    if (key == "fxa_client_id") {
         settings.fxa_client_id = value;
         return std::nullopt;
     }
-    if (matches("fxa_metrics_hash_secret", "SYNC_FXA__METRICS_HASH_SECRET")) {
+    if (key == "fxa_metrics_hash_secret") {
         settings.fxa_metrics_hash_secret = value;
         return std::nullopt;
     }
-    if (matches("token_duration", "SYNC_FXA__TOKEN_DURATION")) {
+    if (key == "token_duration") {
         auto parsed = parse_unsigned(key, value);
         if (!parsed.has_value()) {
             return parsed.error();
@@ -162,7 +140,7 @@ std::optional<std::string> apply_config_value(Settings& settings, std::string_vi
         settings.token_duration = *parsed;
         return std::nullopt;
     }
-    if (matches("enable_quota", "SYNC_ffsync__ENABLE_QUOTA")) {
+    if (key == "enable_quota") {
         const auto parsed = parse_bool(value);
         if (!parsed.has_value()) {
             return "invalid value for " + std::string(key) + ": " + std::string(value);
@@ -170,7 +148,7 @@ std::optional<std::string> apply_config_value(Settings& settings, std::string_vi
         settings.enable_quota = *parsed;
         return std::nullopt;
     }
-    if (matches("enforce_quota", "SYNC_ffsync__ENFORCE_QUOTA")) {
+    if (key == "enforce_quota") {
         const auto parsed = parse_bool(value);
         if (!parsed.has_value()) {
             return "invalid value for " + std::string(key) + ": " + std::string(value);
@@ -178,8 +156,7 @@ std::optional<std::string> apply_config_value(Settings& settings, std::string_vi
         settings.enforce_quota = *parsed;
         return std::nullopt;
     }
-    if (matches("require_collection_delete_confirmation",
-                "SYNC_ffsync__REQUIRE_COLLECTION_DELETE_CONFIRMATION")) {
+    if (key == "require_collection_delete_confirmation") {
         const auto parsed = parse_bool(value);
         if (!parsed.has_value()) {
             return "invalid value for " + std::string(key) + ": " + std::string(value);
@@ -196,26 +173,25 @@ std::optional<std::string> apply_config_value(Settings& settings, std::string_vi
         field = static_cast<std::uint32_t>(*parsed);
         return std::nullopt;
     };
-    if (matches("max_post_bytes", "SYNC_ffsync__LIMITS__MAX_POST_BYTES")) {
+    if (key == "max_post_bytes") {
         return assign_limit(settings.limits.max_post_bytes);
     }
-    if (matches("max_post_records", "SYNC_ffsync__LIMITS__MAX_POST_RECORDS")) {
+    if (key == "max_post_records") {
         return assign_limit(settings.limits.max_post_records);
     }
-    if (matches("max_record_payload_bytes",
-                "SYNC_ffsync__LIMITS__MAX_RECORD_PAYLOAD_BYTES")) {
+    if (key == "max_record_payload_bytes") {
         return assign_limit(settings.limits.max_record_payload_bytes);
     }
-    if (matches("max_request_bytes", "SYNC_ffsync__LIMITS__MAX_REQUEST_BYTES")) {
+    if (key == "max_request_bytes") {
         return assign_limit(settings.limits.max_request_bytes);
     }
-    if (matches("max_total_bytes", "SYNC_ffsync__LIMITS__MAX_TOTAL_BYTES")) {
+    if (key == "max_total_bytes") {
         return assign_limit(settings.limits.max_total_bytes);
     }
-    if (matches("max_total_records", "SYNC_ffsync__LIMITS__MAX_TOTAL_RECORDS")) {
+    if (key == "max_total_records") {
         return assign_limit(settings.limits.max_total_records);
     }
-    if (matches("max_quota_limit", "SYNC_ffsync__LIMITS__MAX_QUOTA_LIMIT")) {
+    if (key == "max_quota_limit") {
         auto parsed = parse_unsigned(key, value);
         if (!parsed.has_value()) {
             return parsed.error();
@@ -268,134 +244,9 @@ std::optional<std::string> apply_config_file(Settings& settings, std::string_vie
     return std::nullopt;
 }
 
-std::optional<std::string> apply_env(Settings& settings) {
-    if (auto value = env("SYNC_WORKER_THREADS")) {
-        auto parsed = parse_unsigned("SYNC_WORKER_THREADS", *value);
-        if (!parsed.has_value()) {
-            return parsed.error();
-        }
-        settings.worker_threads = static_cast<std::size_t>(*parsed);
-    }
-    if (auto value = env("SYNC_FASTCGI__SOCKET")) {
-        settings.fastcgi_socket = *value;
-    }
-    if (auto value = env("SYNC_FASTCGI__LISTEN_FD")) {
-        auto parsed = parse_unsigned("SYNC_FASTCGI__LISTEN_FD", *value);
-        if (!parsed.has_value() || *parsed > 1'000'000) {
-            return "invalid SYNC_FASTCGI__LISTEN_FD";
-        }
-        settings.fastcgi_listen_fd = static_cast<int>(*parsed);
-    }
-    if (auto value = env("SYNC_FASTCGI__SOCKET_MODE")) {
-        unsigned long mode = 0;
-        try {
-            mode = std::stoul(*value, nullptr, 8);
-        } catch (const std::exception&) {
-            return "invalid SYNC_FASTCGI__SOCKET_MODE";
-        }
-        if (mode > 0777) {
-            return "invalid SYNC_FASTCGI__SOCKET_MODE";
-        }
-        settings.fastcgi_socket_mode = static_cast<unsigned>(mode);
-    }
-
-    if (auto value = env_first({"SYNC_ffsync__DATABASE_URL", "DATABASE_URL"})) {
-        settings.ffsync_database_url = *value;
-    }
-    if (auto value = env("SYNC_FXA__DATABASE_URL")) {
-        settings.fxa_database_url = *value;
-    }
-    if (auto value = env("SYNC_FXA__BASE_URL")) {
-        settings.fxa_base_url = *value;
-    }
-    if (auto value = env("SYNC_FXA__EMAIL_DOMAIN")) {
-        settings.fxa_email_domain = *value;
-    }
-    if (auto value = env("SYNC_FXA__CLIENT_ID")) {
-        settings.fxa_client_id = *value;
-    }
-    if (auto value = env("SYNC_MASTER_SECRET")) {
-        settings.master_secret = *value;
-    }
-    if (auto value = env("SYNC_FXA__METRICS_HASH_SECRET")) {
-        settings.fxa_metrics_hash_secret = *value;
-    }
-    if (auto value = env("SYNC_FXA__TOKEN_DURATION")) {
-        auto parsed = parse_unsigned("SYNC_FXA__TOKEN_DURATION", *value);
-        if (!parsed.has_value()) {
-            return parsed.error();
-        }
-        settings.token_duration = *parsed;
-    }
-    if (auto value = env("SYNC_AUTH__PAM_SERVICE")) {
-        settings.pam_service = *value;
-    }
-
-    if (auto value = env("SYNC_ffsync__ENABLE_QUOTA")) {
-        const auto parsed = parse_bool(*value);
-        if (!parsed.has_value()) {
-            return "invalid SYNC_ffsync__ENABLE_QUOTA";
-        }
-        settings.enable_quota = *parsed;
-    }
-    if (auto value = env("SYNC_ffsync__ENFORCE_QUOTA")) {
-        const auto parsed = parse_bool(*value);
-        if (!parsed.has_value()) {
-            return "invalid SYNC_ffsync__ENFORCE_QUOTA";
-        }
-        settings.enforce_quota = *parsed;
-    }
-    if (auto value = env("SYNC_ffsync__REQUIRE_COLLECTION_DELETE_CONFIRMATION")) {
-        const auto parsed = parse_bool(*value);
-        if (!parsed.has_value()) {
-            return "invalid SYNC_ffsync__REQUIRE_COLLECTION_DELETE_CONFIRMATION";
-        }
-        settings.require_collection_delete_confirmation = *parsed;
-    }
-
-    const auto set_limit = [&](const char* name, std::uint32_t& field)
-        -> std::optional<std::string> {
-        if (auto value = env(name)) {
-            auto parsed = parse_unsigned(name, *value);
-            if (!parsed.has_value()) {
-                return parsed.error();
-            }
-            field = static_cast<std::uint32_t>(*parsed);
-        }
-        return std::nullopt;
-    };
-
-    for (const auto& [name, field] :
-         std::initializer_list<std::pair<const char*, std::uint32_t*>>{
-             {"SYNC_ffsync__LIMITS__MAX_POST_BYTES", &settings.limits.max_post_bytes},
-             {"SYNC_ffsync__LIMITS__MAX_POST_RECORDS", &settings.limits.max_post_records},
-             {"SYNC_ffsync__LIMITS__MAX_RECORD_PAYLOAD_BYTES",
-              &settings.limits.max_record_payload_bytes},
-             {"SYNC_ffsync__LIMITS__MAX_REQUEST_BYTES",
-              &settings.limits.max_request_bytes},
-             {"SYNC_ffsync__LIMITS__MAX_TOTAL_BYTES", &settings.limits.max_total_bytes},
-             {"SYNC_ffsync__LIMITS__MAX_TOTAL_RECORDS",
-              &settings.limits.max_total_records},
-         }) {
-        if (auto error = set_limit(name, *field); error.has_value()) {
-            return error;
-        }
-    }
-    if (auto value = env("SYNC_ffsync__LIMITS__MAX_QUOTA_LIMIT")) {
-        auto parsed = parse_unsigned("SYNC_ffsync__LIMITS__MAX_QUOTA_LIMIT", *value);
-        if (!parsed.has_value()) {
-            return parsed.error();
-        }
-        settings.limits.max_quota_limit = *parsed;
-    }
-
-    return std::nullopt;
-}
-
 std::optional<std::string> validate(Settings& settings) {
     if (settings.master_secret.empty()) {
-        return "master_secret must be set in the configuration file or "
-               "SYNC_MASTER_SECRET";
+        return "master_secret must be set in the configuration file";
     }
     if (settings.fxa_metrics_hash_secret.empty()) {
         settings.fxa_metrics_hash_secret = settings.master_secret;
@@ -427,35 +278,10 @@ Settings Settings::defaults() {
     return settings;
 }
 
-std::expected<Settings, std::string> Settings::from_env() {
-    Settings settings = defaults();
-    if (auto error = apply_env(settings); error.has_value()) {
-        return std::unexpected(*error);
-    }
-    if (auto error = validate(settings); error.has_value()) {
-        return std::unexpected(*error);
-    }
-    return settings;
-}
-
-std::expected<Settings, std::string> Settings::from_config_file(std::string_view path) {
-    Settings settings = defaults();
-    if (auto error = apply_config_file(settings, path); error.has_value()) {
-        return std::unexpected(*error);
-    }
-    if (auto error = validate(settings); error.has_value()) {
-        return std::unexpected(*error);
-    }
-    return settings;
-}
-
-std::expected<Settings, std::string> Settings::from_env_and_config_file(
+std::expected<Settings, std::string> Settings::from_config_file(
     std::string_view path) {
     Settings settings = defaults();
     if (auto error = apply_config_file(settings, path); error.has_value()) {
-        return std::unexpected(*error);
-    }
-    if (auto error = apply_env(settings); error.has_value()) {
         return std::unexpected(*error);
     }
     if (auto error = validate(settings); error.has_value()) {

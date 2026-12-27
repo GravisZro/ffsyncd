@@ -1,0 +1,29 @@
+Source: ffsyncd
+Section: net
+Priority: optional
+Maintainer: ffsyncd maintainers <maintainers@example.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ cmake,
+ ninja-build,
+ libsqlite3-dev,
+ libpam0g-dev,
+ libssl-dev
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+
+Package: ffsyncd
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ adduser
+Recommends: nginx | lighttpd
+Suggests: sqlite3
+Description: Firefox Sync storage server with a PAM-backed FxA provider
+ ffsyncd is a FastCGI Firefox Sync storage server with a small,
+ self-hosted Firefox Accounts-compatible identity provider. It stores Sync
+ data in SQLite and authenticates users against Linux accounts via PAM.
+ .
+ It runs behind a web server such as nginx or lighttpd and exposes the
+ Sync 1.5 storage protocol, OAuth/PKCE login, scoped keys, and HAWK tokens.

@@ -1,5 +1,7 @@
 # ffsyncd configuration file.
 #
+# Settings are read only from this file. Environment variables are ignored.
+#
 # Install as /etc/ffsyncd.conf and keep it readable only by the service user:
 #   sudo install -m 0600 ffsyncd.conf.example /etc/ffsyncd.conf
 #

@@ -3,7 +3,7 @@
 // Runtime configuration.
 //
 // The service is a FastCGI responder authenticated against Linux accounts via
-// PAM. Settings are read from SYNC_* environment variables.
+// PAM. Settings are read only from the configuration file.
 
 #pragma once
 
@@ -34,12 +34,12 @@ struct Settings {
 
     // FastCGI transport. Either create a Unix socket at `fastcgi_socket`, or
     // adopt an inherited listening descriptor (`fastcgi_listen_fd >= 0`).
-    std::string fastcgi_socket = "syncserver.sock";
+    std::string fastcgi_socket = "/run/ffsyncd/ffsyncd.sock";
     int fastcgi_listen_fd = -1;
     unsigned fastcgi_socket_mode = 0660U;
 
-    std::string ffsync_database_url = "ffsync.sqlite3";
-    std::string fxa_database_url = "fxa.sqlite3";
+    std::string ffsync_database_url = "/var/lib/ffsyncd/sync.sqlite3";
+    std::string fxa_database_url = "/var/lib/ffsyncd/fxa.sqlite3";
 
     // PAM service name. The host must provide /etc/pam.d/<service>.
     std::string pam_service = "syncserver";
@@ -61,15 +61,9 @@ struct Settings {
     std::string version = "0.1.0";
 
     [[nodiscard]] static Settings defaults();
-    [[nodiscard]] static std::expected<Settings, std::string> from_env();
-    // Load a simple key=value configuration file. Both friendly names
-    // (master_secret) and environment-style names (SYNC_MASTER_SECRET) are
-    // accepted.
+    // Load a simple key=value configuration file. Only configuration-file
+    // keys are read; environment variables are never used for settings.
     [[nodiscard]] static std::expected<Settings, std::string> from_config_file(
-        std::string_view path);
-    // Load the configuration file first, then apply SYNC_* environment
-    // overrides. Environment variables win.
-    [[nodiscard]] static std::expected<Settings, std::string> from_env_and_config_file(
         std::string_view path);
 
     [[nodiscard]] std::string limits_json() const;

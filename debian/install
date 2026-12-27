@@ -1,0 +1,2 @@
+debian/ffsyncd-configure usr/sbin
+ffsyncd.conf.example usr/share/ffsyncd

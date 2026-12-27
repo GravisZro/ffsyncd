@@ -16,8 +16,8 @@ inline constexpr std::string_view kDefaultConfigPath = "/etc/ffsyncd.conf";
 struct CliOptions {
     bool daemon = false;
     bool help = false;
-    // Explicit -c/--config value. When daemonizing without this option, the
-    // entry point falls back to kDefaultConfigPath.
+    // Explicit -c/--config value. When omitted, the entry point uses
+    // kDefaultConfigPath.
     std::optional<std::string> config_path;
 };
 

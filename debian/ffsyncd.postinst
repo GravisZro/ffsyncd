@@ -1,0 +1,21 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    install -d -m 0750 /var/lib/ffsyncd
+    if ! getent passwd ffsyncd >/dev/null 2>&1; then
+        adduser --system --group --home /var/lib/ffsyncd --no-create-home \
+            --shell /usr/sbin/nologin --gecos "ffsyncd service" ffsyncd
+    fi
+    install -d -o ffsyncd -g www-data -m 0750 /var/lib/ffsyncd
+    if ! id -nG ffsyncd | grep -qw shadow; then
+        adduser ffsyncd shadow >/dev/null
+    fi
+    if [ ! -e /etc/ffsyncd.conf ]; then
+        /usr/sbin/ffsyncd-configure --quiet
+    fi
+fi
+
+#DEBHELPER#
+
+exit 0

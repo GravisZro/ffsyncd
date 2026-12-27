@@ -20,3 +20,6 @@ CMakeUserPresets.json
 
 # Build output
 /build/
+
+# Debian package output
+/dist/
