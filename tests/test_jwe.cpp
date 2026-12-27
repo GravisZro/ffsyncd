@@ -20,6 +20,21 @@ SYNC_TEST(jwe, roundtrip) {
     CHECK_EQ(*decrypted, plaintext);
 }
 
+SYNC_TEST(jwe, compact_serialization_is_unpadded_base64url) {
+    auto keypair = jwe::generate_keypair();
+    CHECK(keypair.has_value());
+    CHECK_EQ(keypair->public_jwk.find('='), std::string::npos);
+    CHECK_EQ(keypair->private_jwk.find('='), std::string::npos);
+
+    auto compact = jwe::encrypt(keypair->public_jwk, "secret");
+    CHECK(compact.has_value());
+    // Mozilla's jwcrypto decodes JWE segments with URL_SAFE_NO_PAD, which
+    // rejects trailing '=' padding.
+    CHECK_EQ(compact->find('='), std::string::npos);
+    CHECK_EQ(compact->find('+'), std::string::npos);
+    CHECK_EQ(compact->find('/'), std::string::npos);
+}
+
 SYNC_TEST(jwe, tampering_is_rejected) {
     auto keypair = jwe::generate_keypair();
     CHECK(keypair.has_value());

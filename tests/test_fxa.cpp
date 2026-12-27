@@ -97,6 +97,19 @@ SYNC_TEST(fxa, config_and_page) {
     CHECK_EQ(body["auth_server_base_url"], "https://sync.example.com");
     CHECK_EQ(body["sync_tokenserver_base_url"], "https://sync.example.com");
 
+    auto openid = fixture.service->handle(
+        request(http::Method::Get, "/.well-known/openid-configuration"),
+        {".well-known", "openid-configuration"});
+    CHECK(openid.has_value());
+    CHECK_EQ(openid->status, 200);
+    const auto openid_body = nlohmann::json::parse(openid->body);
+    CHECK_EQ(openid_body["authorization_endpoint"],
+             "https://sync.example.com/oauth/authorization");
+    CHECK_EQ(openid_body["token_endpoint"],
+             "https://sync.example.com/v1/oauth/token");
+    CHECK_EQ(openid_body["userinfo_endpoint"],
+             "https://sync.example.com/v1/profile");
+
     auto page = fixture.service->handle(request(http::Method::Get, "/"), {});
     CHECK(page.has_value());
     CHECK_EQ(page->status, 200);
@@ -150,7 +163,7 @@ SYNC_TEST(fxa, oauth_code_flow_with_scoped_keys) {
     CHECK_EQ(key["kty"], "oct");
     CHECK_EQ(key["scope"], "https://identity.mozilla.com/apps/oldsync");
     CHECK(key["kid"].get<std::string>().find('-') != std::string::npos);
-    CHECK_EQ(key["k"].get<std::string>().size(), std::size_t{43});
+    CHECK_EQ(key["k"].get<std::string>().size(), std::size_t{86});
 
     auto profile_request = request(http::Method::Get, "/v1/profile");
     profile_request.headers.emplace_back(
@@ -347,6 +360,8 @@ SYNC_TEST(fxa, device_registration_and_listing) {
     CHECK(registered.has_value());
     CHECK_EQ(registered->status, 200);
     CHECK_EQ(nlohmann::json::parse(registered->body)["name"], "test browser");
+    CHECK(nlohmann::json::parse(registered->body)["availableCommands"].is_object());
+    CHECK_EQ(nlohmann::json::parse(registered->body)["pushEndpointExpired"], false);
 
     auto list_request = request(http::Method::Get, "/v1/account/devices");
     list_request.headers.emplace_back("authorization", "Bearer fxs_" + id);
@@ -356,6 +371,71 @@ SYNC_TEST(fxa, device_registration_and_listing) {
     const auto devices = nlohmann::json::parse(listed->body);
     CHECK_EQ(devices.size(), std::size_t{1});
     CHECK_EQ(devices[0]["name"], "test browser");
+    CHECK(devices[0]["availableCommands"].is_object());
+    CHECK_EQ(devices[0]["pushEndpointExpired"], false);
+    CHECK(devices[0]["location"].is_object());
+}
+
+SYNC_TEST(fxa, refresh_token_authenticates_account_endpoints) {
+    Fixture fixture;
+    const std::string verifier = "verifier";
+    const auto login_body = nlohmann::json::parse(login(fixture, verifier));
+
+    auto token = fixture.service->handle(
+        request(http::Method::Post, "/v1/oauth/token",
+                nlohmann::json{{"grant_type", "authorization_code"},
+                               {"code", login_body["code"]},
+                               {"client_id", "5882386c6d801776"},
+                               {"code_verifier", verifier}}
+                    .dump()),
+        {"v1", "oauth", "token"});
+    CHECK(token.has_value());
+    CHECK_EQ(token->status, 200);
+    const auto token_body = nlohmann::json::parse(token->body);
+    const std::string refresh = token_body["refresh_token"];
+
+    auto register_request = request(
+        http::Method::Post, "/v1/account/device",
+        nlohmann::json{{"name", "mozilla client"}, {"type", "desktop"}}.dump());
+    register_request.headers.emplace_back("authorization", "Bearer " + refresh);
+    auto registered =
+        fixture.service->handle(register_request, {"v1", "account", "device"});
+    CHECK(registered.has_value());
+    CHECK_EQ(registered->status, 200);
+
+    auto list_request = request(http::Method::Get, "/v1/account/devices");
+    list_request.headers.emplace_back("authorization", "Bearer " + refresh);
+    auto listed = fixture.service->handle(list_request, {"v1", "account", "devices"});
+    CHECK(listed.has_value());
+    CHECK_EQ(listed->status, 200);
+    CHECK_EQ(nlohmann::json::parse(listed->body).size(), std::size_t{1});
+}
+
+SYNC_TEST(fxa, oauth_destroy_alias) {
+    Fixture fixture;
+    auto response = fixture.service->handle(
+        request(http::Method::Post, "/fxa/cli-login",
+                nlohmann::json{{"username", "alice"},
+                               {"password", "hunter2"}}
+                    .dump()),
+        {"fxa", "cli-login"});
+    CHECK(response.has_value());
+    CHECK_EQ(response->status, 200);
+    const std::string access =
+        nlohmann::json::parse(response->body)["access_token"];
+
+    auto destroy = fixture.service->handle(
+        request(http::Method::Post, "/v1/destroy",
+                nlohmann::json{{"token", access}}.dump()),
+        {"v1", "destroy"});
+    CHECK(destroy.has_value());
+    CHECK_EQ(destroy->status, 200);
+
+    auto profile_request = request(http::Method::Get, "/v1/profile");
+    profile_request.headers.emplace_back("authorization", "Bearer " + access);
+    auto profile = fixture.service->handle(profile_request, {"v1", "profile"});
+    CHECK(profile.has_value());
+    CHECK_EQ(profile->status, 401);
 }
 
 SYNC_TEST(fxa, account_status) {

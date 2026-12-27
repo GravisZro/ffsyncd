@@ -31,8 +31,8 @@ Components:
 - `fastcgi` — FastCGI record codec and Unix-socket responder.
 - `auth` — Basic parsing, PAM verification, Linux uid lookup.
 - `hawk` — tokenlib tokens and HAWK request authentication.
-- `fxa` — FxA-compatible config, content page, OAuth, profile, sessions,
-  token server.
+- `fxa` — FxA-compatible config, OpenID discovery, content page, OAuth,
+  profile, sessions, devices, token server.
 - `sqlite_storage_db` — collections, BSOs, batches, quota.
 - `handlers` — Sync 1.5 protocol endpoints (HAWK or Basic auth).
 - `settings` / `server` — configuration and process wiring.
@@ -93,6 +93,25 @@ The sign-in flow is:
 
 Custom clients may continue to use HTTP Basic/PAM directly against the storage
 endpoints.
+
+## Mozilla application-services client
+
+`Testing/mozilla-sync-cli` is a command-line client built on Mozilla's
+`fxa-client` and `sync15` crates. It runs the real OAuth/PKCE flow, decrypts
+the scoped-keys JWE, registers a device, exchanges the access token for HAWK
+credentials, and encrypts/decrypts records with `sync15::KeyBundle`.
+
+```bash
+./Testing/mozilla-sync-cli/install.sh
+CLI="$PWD/Testing/as-target/debug/ffsyncd-cli"
+$CLI http://127.0.0.1:8080 alice alicepass collections
+$CLI http://127.0.0.1:8080 alice alicepass create passwords rec1 \
+  '{"hostname":"example.com","username":"alice"}'
+$CLI http://127.0.0.1:8080 alice alicepass list passwords
+```
+
+See `Testing/mozilla-sync-cli/README.md` for the VM build environment and
+design notes.
 
 ## PAM setup
 
@@ -203,5 +222,6 @@ timeout are enabled; schemas are created at startup.
 The FxA provider implements the minimum Firefox Desktop needs to sign in and
 sync. It does not implement pairing, password change, account deletion,
 email verification, device commands/push, or the full account settings
-surface. Device listing/registration endpoints return minimal responses.
-Android and iOS are untested. Refresh tokens are issued but not rotated.
+surface. Device listing/registration responses are compatible with
+`fxa-client` but do not track commands or push subscriptions. Android and iOS
+are untested. Refresh tokens are issued but not rotated.

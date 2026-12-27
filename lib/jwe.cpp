@@ -243,8 +243,8 @@ std::expected<std::string, std::string> aes_gcm_decrypt(
 std::string make_public_jwk_json(std::span<const std::byte> x, std::span<const std::byte> y) {
     return nlohmann::json{{"crv", std::string(kCurve)},
                           {"kty", "EC"},
-                          {"x", codec::base64url_encode(x)},
-                          {"y", codec::base64url_encode(y)}}
+                          {"x", codec::base64url_encode_nopad(x)},
+                          {"y", codec::base64url_encode_nopad(y)}}
         .dump();
 }
 
@@ -284,9 +284,9 @@ std::expected<KeyPairJwks, std::string> generate_keypair() {
         .public_jwk = make_public_jwk_json(x, y),
         .private_jwk = nlohmann::json{{"crv", std::string(kCurve)},
                                       {"kty", "EC"},
-                                      {"x", codec::base64url_encode(x)},
-                                      {"y", codec::base64url_encode(y)},
-                                      {"d", codec::base64url_encode(private_bytes)}}
+                                      {"x", codec::base64url_encode_nopad(x)},
+                                      {"y", codec::base64url_encode_nopad(y)},
+                                      {"d", codec::base64url_encode_nopad(private_bytes)}}
                            .dump(),
     };
 }
@@ -332,7 +332,7 @@ std::expected<std::string, std::string> encrypt(std::string_view public_jwk_json
                        {"enc", "A256GCM"},
                        {"epk", nlohmann::json::parse(make_public_jwk_json(x, y))}}
             .dump();
-    const std::string header_b64 = codec::base64url_encode(crypto::as_bytes(header));
+    const std::string header_b64 = codec::base64url_encode_nopad(crypto::as_bytes(header));
 
     const auto iv = crypto::random_bytes(kIvLength);
     crypto::Bytes tag;
@@ -342,8 +342,8 @@ std::expected<std::string, std::string> encrypt(std::string_view public_jwk_json
         return std::unexpected(ciphertext.error());
     }
 
-    return header_b64 + ".." + codec::base64url_encode(iv) + "." +
-           codec::base64url_encode(*ciphertext) + "." + codec::base64url_encode(tag);
+    return header_b64 + ".." + codec::base64url_encode_nopad(iv) + "." +
+           codec::base64url_encode_nopad(*ciphertext) + "." + codec::base64url_encode_nopad(tag);
 }
 
 std::expected<std::string, std::string> decrypt(std::string_view compact_jwe,

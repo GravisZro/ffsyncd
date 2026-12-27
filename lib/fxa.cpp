@@ -404,7 +404,7 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(
         const std::string key_b =
             codec::base64url_encode_nopad(crypto::random_bytes(32));
         const std::string scoped_key =
-            codec::base64url_encode_nopad(crypto::random_bytes(32));
+            codec::base64url_encode_nopad(crypto::random_bytes(64));
         const auto key_bytes = codec::base64_decode(scoped_key);
         if (!key_bytes.has_value()) {
             return std::unexpected(DbError::internal("scoped key encoding failed"));
@@ -533,8 +533,25 @@ FxaService::authenticate_session(const http::Request& request) {
         return std::optional<Session>{};
     }
 
-    if (header->starts_with("Bearer fxs_")) {
-        return session_by_id(std::string_view(*header).substr(11));
+    if (header->starts_with("Bearer ")) {
+        const std::string_view bearer = std::string_view(*header).substr(7);
+        if (bearer.starts_with("fxs_")) {
+            return session_by_id(bearer.substr(4));
+        }
+        // fxa-client authenticates device registration and fxa-credentials
+        // token requests with the OAuth refresh token as a bearer token.
+        Connection connection = open_connection(path_, true);
+        Statement select(connection.db,
+                         "SELECT uid FROM oauth_tokens WHERE token_hash = ? "
+                         "AND kind = 'refresh' AND expires_at > ?");
+        select.bind_text(1, token_hash(bearer));
+        select.bind_int(2, now_seconds());
+        if (!select.next()) {
+            return std::optional<Session>{};
+        }
+        return std::optional<Session>(Session{.id = "",
+                                              .key = "",
+                                              .uid = select.column_text(0)});
     }
 
     if (header->starts_with("Hawk ")) {
@@ -665,6 +682,10 @@ std::optional<http::Response> FxaService::handle(
         segments[1] == "fxa-client-configuration") {
         return handle_config();
     }
+    if (segments.size() == 2 && segments[0] == ".well-known" &&
+        segments[1] == "openid-configuration") {
+        return handle_openid_config();
+    }
     if (segments.empty()) {
         return handle_page(request);
     }
@@ -674,6 +695,9 @@ std::optional<http::Response> FxaService::handle(
     if (segments.size() == 2 && segments[0] == "fxa" &&
         segments[1] == "cli-login") {
         return handle_cli_login(request);
+    }
+    if (segments.size() == 2 && segments[0] == "v1" && segments[1] == "destroy") {
+        return handle_oauth_destroy(request);
     }
     if (segments.size() == 2 && segments[0] == "v1" && segments[1] == "profile") {
         return handle_profile(request);
@@ -715,6 +739,18 @@ std::optional<http::Response> FxaService::handle_config() {
         {"profile_server_base_url", settings_.fxa_base_url},
         {"sync_tokenserver_base_url", settings_.fxa_base_url},
         {"pairing_server_base_uri", settings_.fxa_base_url},
+    };
+    return http::Response::json(200, config);
+}
+
+std::optional<http::Response> FxaService::handle_openid_config() {
+    const nlohmann::json config{
+        {"authorization_endpoint", settings_.fxa_base_url + "/oauth/authorization"},
+        {"introspection_endpoint", settings_.fxa_base_url + "/v1/introspect"},
+        {"issuer", settings_.fxa_base_url + "/"},
+        {"jwks_uri", settings_.fxa_base_url + "/v1/jwks"},
+        {"token_endpoint", settings_.fxa_base_url + "/v1/oauth/token"},
+        {"userinfo_endpoint", settings_.fxa_base_url + "/v1/profile"},
     };
     return http::Response::json(200, config);
 }
@@ -1018,7 +1054,15 @@ std::optional<http::Response> FxaService::handle_devices(const http::Request& re
                                          {"name", select.column_text(1)},
                                          {"type", select.column_text(2)},
                                          {"createdAt", select.column_int64(3)},
-                                         {"isCurrentDevice", false}});
+                                         {"availableCommands", nlohmann::json::object()},
+                                         {"pushEndpointExpired", false},
+                                         {"isCurrentDevice", false},
+                                         {"location",
+                                          nlohmann::json{{"city", nullptr},
+                                                         {"country", nullptr},
+                                                         {"state", nullptr},
+                                                         {"stateCode", nullptr}}},
+                                         {"lastAccessTime", nullptr}});
     }
     return http::Response::json(200, devices);
 }
@@ -1048,7 +1092,9 @@ std::optional<http::Response> FxaService::handle_device(const http::Request& req
     return http::Response::json(200, nlohmann::json{{"id", id},
                                                     {"name", name},
                                                     {"type", type},
-                                                    {"createdAt", now_seconds()}});
+                                                    {"createdAt", now_seconds()},
+                                                    {"availableCommands", nlohmann::json::object()},
+                                                    {"pushEndpointExpired", false}});
 }
 
 std::optional<http::Response> FxaService::handle_oauth_destroy(
@@ -1057,7 +1103,7 @@ std::optional<http::Response> FxaService::handle_oauth_destroy(
     if (body.is_discarded() || !body.is_object()) {
         return fxa_error(400, 107, "Invalid JSON body");
     }
-    const std::string token = body.value("token", "");
+    const std::string token = body.value("token", body.value("refresh_token", ""));
     if (!token.empty()) {
         Connection connection = open_connection(path_, true);
         Statement remove(connection.db, "DELETE FROM oauth_tokens WHERE token_hash = ?");
