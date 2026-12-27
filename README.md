@@ -13,6 +13,7 @@ built-in token server for HAWK credentials, and then syncs normally.
 
 ```
 CMakeLists.txt
+SERVER_CONFIG.md        web server configuration guide
 ffsyncd.conf.example   sample daemon configuration
 src/                   implementation, headers and entry point
 src/main.cpp           ffsyncd entry point
@@ -167,6 +168,9 @@ Create `/etc/pam.d/syncserver`:
 accounts are rejected by `pam_acct_mgmt`.
 
 ## nginx example
+
+See [`SERVER_CONFIG.md`](SERVER_CONFIG.md) for complete nginx and lighttpd
+configurations, TLS notes, and troubleshooting.
 
 The socket must be reachable only by the web server and the service. TLS is
 terminated by nginx; Basic/FxA credentials must not be exposed over plain HTTP.
