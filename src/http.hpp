@@ -39,8 +39,8 @@ struct Request {
 
   [[nodiscard]] std::optional<std::string> header(std::string_view name) const;
   [[nodiscard]] std::optional<std::string> query_param(std::string_view name) const;
-  // Public origin derived from Host/X-Forwarded-Host and
-  // scheme/X-Forwarded-Proto.
+  // Public origin derived from the Host header (FastCGI HTTP_HOST) and the
+  // request scheme.
   [[nodiscard]] std::string base_url() const;
 };
 

@@ -246,8 +246,8 @@ quoted, and base64 secrets keep their `=` padding.
 
 The public origin advertised in `/.well-known/fxa-client-configuration`,
 OpenID discovery, and token-server responses is derived from each request. The
-web server must forward the original `Host` header, or set
-`X-Forwarded-Host`/`X-Forwarded-Proto` when it terminates TLS.
+web server must pass the original host as the FastCGI `HTTP_HOST` parameter and
+the request scheme as `REQUEST_SCHEME` or `HTTPS`.
 
 Use absolute paths for `ffsync_database_url` and `fxa_database_url`. The SQLite
 parent directory must exist and be writable by the service user; with systemd,

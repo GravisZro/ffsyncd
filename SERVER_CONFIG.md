@@ -35,15 +35,12 @@ Client-side setup is documented separately in
    If you use a different web server account, set `fastcgi_socket_mode` and the
    service group accordingly, or add the account to the socket's group.
 
-3. Forward the original `Host` and `Authorization` headers. The public origin
-   in discovery and token-server responses is generated from `Host` and the
-   request scheme, so no base-URL setting is required. HAWK request
-   authentication and OAuth bearer tokens also depend on these headers. Do not
-   enable authentication stripping or rewrite the `Authorization` header.
-
-   When TLS terminates at a reverse proxy, forward the original host and
-   scheme with `X-Forwarded-Host` and `X-Forwarded-Proto` (or the equivalent
-   FastCGI variables). Otherwise `ffsyncd` advertises the internal origin.
+3. Pass the original host as the FastCGI `HTTP_HOST` parameter and the request
+   scheme as `REQUEST_SCHEME` or `HTTPS`. The public origin in discovery and
+   token-server responses is generated from `HTTP_HOST` and the scheme, so no
+   base-URL setting is required. HAWK request authentication and OAuth bearer
+   tokens also depend on the `Authorization` header. Do not enable
+   authentication stripping or rewrite that header.
 
 4. Forward the client address in `REMOTE_ADDR`. Failed password logins are
    throttled per client IP. If ffsyncd is behind another proxy, configure that
@@ -181,8 +178,8 @@ If lighttpd rejects larger uploads, raise its request-body limit to at least
 - **Storage returns 401**: the web server dropped the `Host` or
   `Authorization` header, or the HAWK token expired. Verify the forwarded
   headers and the system clock.
-- **Clients cannot sign in**: the web server is not forwarding the public
-  `Host` and scheme, or the TLS certificate is not trusted. See
+- **Clients cannot sign in**: the web server is not passing the public
+  `HTTP_HOST` and scheme, or the TLS certificate is not trusted. See
   [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
 - **413 Request Entity Too Large**: raise the web server's body limit to at
   least `ffsyncd`'s `max_request_bytes`.

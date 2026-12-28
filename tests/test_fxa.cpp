@@ -95,12 +95,12 @@ SYNC_TEST(fxa, config_and_page) {
   CHECK_EQ(body["auth_server_base_url"], "https://sync.example.com");
   CHECK_EQ(body["sync_tokenserver_base_url"], "https://sync.example.com");
 
-  auto forwarded = request(http::Method::Get, "/.well-known/fxa-client-configuration");
-  forwarded.headers.emplace_back("x-forwarded-host", "sync.example.org:8443");
-  forwarded.headers.emplace_back("x-forwarded-proto", "https");
-  auto forwarded_config = fixture.service->handle(forwarded, {".well-known", "fxa-client-configuration"});
-  CHECK(forwarded_config.has_value());
-  CHECK_EQ(nlohmann::json::parse(forwarded_config->body)["auth_server_base_url"], "https://sync.example.org:8443");
+  auto alternate = request(http::Method::Get, "/.well-known/fxa-client-configuration");
+  alternate.headers.clear();
+  alternate.headers.emplace_back("host", "sync.example.org:8443");
+  auto alternate_config = fixture.service->handle(alternate, {".well-known", "fxa-client-configuration"});
+  CHECK(alternate_config.has_value());
+  CHECK_EQ(nlohmann::json::parse(alternate_config->body)["auth_server_base_url"], "https://sync.example.org:8443");
 
   auto openid = fixture.service->handle(request(http::Method::Get, "/.well-known/openid-configuration"),
                                         {".well-known", "openid-configuration"});
