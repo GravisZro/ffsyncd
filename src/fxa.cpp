@@ -286,8 +286,10 @@ const char *kPage = R"HTML(<!doctype html>
 <html><head><meta charset="utf-8"><title>Sign in to Sync</title>
 <style>
 body{font:16px system-ui,sans-serif;max-width:26rem;margin:4rem auto;padding:0 1rem}
-label{display:block;margin:.8rem 0 .2rem}input{width:100%;padding:.5rem;font:inherit}
+label{display:block;margin:.8rem 0 .2rem}input[type=text],input[type=password]{width:100%;padding:.5rem;font:inherit}
 button{margin-top:1rem;padding:.6rem 1rem;font:inherit}#msg{margin-top:1rem;color:#b00}
+label.engine{display:block;margin:.35rem 0;font-weight:normal}
+label.engine input{margin-right:.5rem}
 </style></head><body>
 <h1>Sign in to Sync</h1>
 <p>Use your Linux account.</p>
@@ -296,10 +298,23 @@ button{margin-top:1rem;padding:.6rem 1rem;font:inherit}#msg{margin-top:1rem;colo
   <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
   <button type="submit">Sign in</button>
 </form>
+<div id="engines" hidden>
+  <h2>Choose what to sync</h2>
+  <label class="engine"><input type="checkbox" value="bookmarks" checked>Bookmarks</label>
+  <label class="engine"><input type="checkbox" value="history" checked>History</label>
+  <label class="engine"><input type="checkbox" value="tabs" checked>Tabs</label>
+  <label class="engine"><input type="checkbox" value="passwords" checked>Passwords</label>
+  <label class="engine"><input type="checkbox" value="addons" checked>Add-ons</label>
+  <label class="engine"><input type="checkbox" value="prefs" checked>Preferences</label>
+  <label class="engine"><input type="checkbox" value="addresses" checked>Addresses</label>
+  <label class="engine"><input type="checkbox" value="creditcards" checked>Payment methods</label>
+  <button id="start" type="button">Start Sync</button>
+</div>
 <p id="msg"></p>
 <script>
 const pending = new Map();
 let nextId = 0;
+let loginResult = null;
 function webChannel(command, data) {
   return new Promise((resolve) => {
     const messageId = String(++nextId);
@@ -319,23 +334,47 @@ window.addEventListener("WebChannelMessageToContent", (event) => {
 });
 const params = new URLSearchParams(location.search);
 const msg = document.getElementById("msg");
-document.getElementById("form").addEventListener("submit", async (event) => {
+const form = document.getElementById("form");
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
   msg.textContent = "";
   const body = new URLSearchParams(new FormData(event.target));
   params.forEach((value, key) => body.set(key, value));
-  const canLink = await webChannel("fxaccounts:can_link_account", {email: body.get("username")});
+  const canLink = await webChannel("fxaccounts:can_link_account", {email: body.get("email") || body.get("username")});
   if (canLink && canLink.ok === false) { msg.textContent = "Sign-in cancelled."; return; }
   const response = await fetch("/fxa/login", {method: "POST", body});
   const result = await response.json().catch(() => ({}));
   if (!response.ok) { msg.textContent = result.message || "Sign-in failed."; return; }
-  await webChannel("fxaccounts:login", {
-    uid: result.uid, email: result.email, sessionToken: result.session_token,
-    verified: true, authAt: Math.floor(Date.now() / 1000),
-    services: {sync: {}}
+  loginResult = result;
+  form.hidden = true;
+  document.getElementById("engines").hidden = false;
+  msg.textContent = "Signed in as " + result.email + ". Choose what to sync.";
+});
+document.getElementById("start").addEventListener("click", async () => {
+  if (!loginResult) return;
+  const boxes = Array.from(document.querySelectorAll("#engines input[type=checkbox]"));
+  const offeredEngines = boxes.map((box) => box.value);
+  const declinedEngines = boxes.filter((box) => !box.checked).map((box) => box.value);
+  msg.textContent = "Enabling Sync...";
+  const loginResponse = await webChannel("fxaccounts:login", {
+    uid: loginResult.uid,
+    email: loginResult.email,
+    sessionToken: loginResult.session_token,
+    verified: true,
+    authAt: Math.floor(Date.now() / 1000),
+    customizeSync: true,
+    services: {sync: {offeredEngines, declinedEngines}}
   });
-  await webChannel("fxaccounts:oauth_login", {code: result.code, state: result.state, action: "signin"});
-  document.body.innerHTML = "<h1>Signed in</h1><p>You can close this tab and return to Firefox.</p>";
+  if (loginResponse && loginResponse.ok === false) { msg.textContent = "Could not sign in."; return; }
+  const oauthResponse = await webChannel("fxaccounts:oauth_login", {
+    code: loginResult.code,
+    state: loginResult.state,
+    action: "signin",
+    offeredSyncEngines: offeredEngines,
+    declinedSyncEngines: declinedEngines
+  });
+  if (oauthResponse && oauthResponse.ok === false) { msg.textContent = "Could not enable Sync."; return; }
+  document.body.innerHTML = "<h1>Sync enabled</h1><p>You can close this tab and return to Firefox.</p>";
 });
 </script></body></html>)HTML";
 
