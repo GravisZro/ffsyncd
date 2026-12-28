@@ -234,7 +234,6 @@ quoted, and base64 secrets keep their `=` padding.
 | `ffsync_database_url` | `/var/lib/ffsyncd/sync.sqlite3` | Sync SQLite database |
 | `fxa_database_url` | `/var/lib/ffsyncd/fxa.sqlite3` | Accounts/OAuth SQLite database |
 | `pam_service` | `syncserver` | PAM service name |
-| `fxa_email_domain` | `example.com` | Suffix for FxA emails; package installs use the server hostname |
 | `fxa_client_id` | Firefox desktop ID | Expected OAuth client |
 | `fxa_metrics_hash_secret` | `master_secret` | Metrics hash secret |
 | `token_duration` | `3600` | HAWK token lifetime (seconds) |
@@ -254,8 +253,7 @@ parent directory must exist and be writable by the service user; with systemd,
 `StateDirectory=ffsyncd` creates `/var/lib/ffsyncd`.
 
 `/usr/sbin/ffsyncd-configure` generates a complete configuration file with a
-random 32-byte base64 `master_secret`. It uses the server hostname
-(`hostname -f`, falling back to `uname -n`) for `fxa_email_domain`:
+random 32-byte base64 `master_secret`:
 
 ```bash
 sudo ffsyncd-configure                 # create /etc/ffsyncd.conf

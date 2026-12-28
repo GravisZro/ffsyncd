@@ -78,7 +78,8 @@ private:
   [[nodiscard]] std::optional<http::Response> handle_oauth_destroy(const http::Request &);
   [[nodiscard]] std::optional<http::Response> handle_token_server(const http::Request &);
 
-  [[nodiscard]] std::expected<Account, DbError> account_for(std::string_view username, std::uint64_t linux_uid);
+  [[nodiscard]] std::expected<Account, DbError> account_for(std::string_view username, std::uint64_t linux_uid,
+                                                            std::string_view email_domain);
   [[nodiscard]] std::expected<std::optional<Account>, DbError> account_by_uid(std::string_view uid);
   [[nodiscard]] std::expected<std::optional<Account>, DbError> account_by_access_token(std::string_view token);
 

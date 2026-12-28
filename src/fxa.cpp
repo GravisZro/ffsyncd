@@ -441,12 +441,12 @@ std::expected<void, DbError> FxaService::initialize() {
   });
 }
 
-std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_view username,
-                                                                    std::uint64_t linux_uid) {
+std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_view username, std::uint64_t linux_uid,
+                                                                    std::string_view email_domain) {
   return guard([&]() -> std::expected<Account, DbError> {
     FxaConnection connection = open_connection(m_path, true);
     const std::string uid = crypto::sha256_hex(username).substr(0, 32);
-    const std::string email = std::string(username) + "@" + m_settings.fxa_email_domain;
+    const std::string email = std::string(username) + "@" + std::string(email_domain);
 
     FxaStatement select(connection.db, "SELECT uid, username, email, linux_uid, scoped_key, "
                                        "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
@@ -835,7 +835,8 @@ std::optional<http::Response> FxaService::handle_login(const http::Request &requ
     m_login_throttle->record_success(ip);
   }
 
-  auto account = account_for(identity->username, identity->uid);
+  const std::string email_domain = host_without_port(request.header("host").value_or("localhost"));
+  auto account = account_for(identity->username, identity->uid, email_domain);
   if (!account.has_value()) {
     return fxa_error(500, 999, "Account lookup failed");
   }
@@ -902,7 +903,9 @@ std::optional<http::Response> FxaService::handle_cli_login(const http::Request &
   if (m_login_throttle != nullptr) {
     m_login_throttle->record_success(ip);
   }
-  auto account = account_for(identity->username, identity->uid);
+
+  const std::string email_domain = host_without_port(request.header("host").value_or("localhost"));
+  auto account = account_for(identity->username, identity->uid, email_domain);
   if (!account.has_value()) {
     return fxa_error(500, 999, "Account lookup failed");
   }

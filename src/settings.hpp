@@ -50,7 +50,6 @@ struct Settings {
   // PAM service name. The host must provide /etc/pam.d/<service>.
   std::string pam_service = "syncserver";
 
-  std::string fxa_email_domain = "example.com";
   std::string fxa_client_id = "5882386c6d801776";
   // Shared secret for tokenlib/HAWK token signing.
   std::string master_secret;

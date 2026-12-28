@@ -26,7 +26,6 @@ SYNC_TEST(server, initializes_and_binds) {
   settings.fastcgi_socket = unique_path("server", ".sock");
   settings.fastcgi_listen_fd = -1;
   settings.pam_service = "login";
-  settings.fxa_email_domain = "example.com";
 
   SyncServer server(settings);
   auto initialized = server.initialize();

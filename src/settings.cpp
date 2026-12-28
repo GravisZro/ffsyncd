@@ -117,8 +117,8 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
   if (key == "fxa_base_url") {
     return std::nullopt;
   }
+  // Deprecated: the email domain is derived from each request.
   if (key == "fxa_email_domain") {
-    settings.fxa_email_domain = value;
     return std::nullopt;
   }
   if (key == "fxa_client_id") {

@@ -455,7 +455,6 @@ SYNC_TEST(handlers, fxa_login_to_storage_chain) {
   settings.fxa_metrics_hash_secret = "secret0";
   settings.ffsync_database_url = storage_path;
   settings.fxa_database_url = fxa_path;
-  settings.fxa_email_domain = "example.com";
   settings.fxa_client_id = "5882386c6d801776";
   settings.pam_service = "syncserver-test";
 

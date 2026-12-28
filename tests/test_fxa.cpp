@@ -54,7 +54,6 @@ struct Fixture {
     settings.master_secret = "secret0";
     settings.fxa_metrics_hash_secret = "secret0";
     settings.fxa_database_url = path;
-    settings.fxa_email_domain = "example.com";
     settings.fxa_client_id = "5882386c6d801776";
     settings.pam_service = "syncserver-test";
     settings.token_duration = 3600;
@@ -140,7 +139,7 @@ SYNC_TEST(fxa, oauth_code_flow_with_scoped_keys) {
   CHECK(login.has_value());
   CHECK_EQ(login->status, 200);
   const auto login_body = nlohmann::json::parse(login->body);
-  CHECK_EQ(login_body["email"], "alice@example.com");
+  CHECK_EQ(login_body["email"], "alice@sync.example.com");
   const std::string session_token = login_body["session_token"];
   const std::string code = login_body["code"];
 
@@ -173,7 +172,7 @@ SYNC_TEST(fxa, oauth_code_flow_with_scoped_keys) {
   auto profile = fixture.service->handle(profile_request, {"v1", "profile"});
   CHECK(profile.has_value());
   CHECK_EQ(profile->status, 200);
-  CHECK_EQ(nlohmann::json::parse(profile->body)["email"], "alice@example.com");
+  CHECK_EQ(nlohmann::json::parse(profile->body)["email"], "alice@sync.example.com");
 
   // Typed Bearer session auth, derived exactly as Firefox derives it.
   const auto token_bytes = codec::hex_decode(session_token);
@@ -454,7 +453,7 @@ SYNC_TEST(fxa, cli_login_issues_storage_keys) {
   CHECK(response.has_value());
   CHECK_EQ(response->status, 200);
   const auto body = nlohmann::json::parse(response->body);
-  CHECK_EQ(body["email"], "alice@example.com");
+  CHECK_EQ(body["email"], "alice@sync.example.com");
   CHECK_EQ(body["key_a"].get<std::string>().size(), std::size_t{43});
   CHECK_EQ(body["key_b"].get<std::string>().size(), std::size_t{43});
   CHECK(body.contains("access_token"));
