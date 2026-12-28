@@ -65,6 +65,7 @@ private:
   [[nodiscard]] std::optional<http::Response> handle_config();
   [[nodiscard]] std::optional<http::Response> handle_openid_config();
   [[nodiscard]] std::optional<http::Response> handle_page(const http::Request &);
+  [[nodiscard]] std::optional<http::Response> handle_settings(const http::Request &);
   [[nodiscard]] std::optional<http::Response> handle_login(const http::Request &);
   [[nodiscard]] std::optional<http::Response> handle_cli_login(const http::Request &);
   [[nodiscard]] std::optional<http::Response> handle_token(const http::Request &);

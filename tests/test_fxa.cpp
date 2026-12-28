@@ -108,7 +108,15 @@ SYNC_TEST(fxa, config_and_page) {
   CHECK(page.has_value());
   CHECK_EQ(page->status, 200);
   CHECK(page->body.find("WebChannelMessageToChrome") != std::string::npos);
-  CHECK(page->body.find("fxaccounts:oauth_login") != std::string::npos);
+  CHECK(page->body.find("fxaccounts:can_link_account") != std::string::npos);
+  CHECK(page->body.find("/settings?") != std::string::npos);
+
+  auto settings = fixture.service->handle(request(http::Method::Get, "/settings"), {"settings"});
+  CHECK(settings.has_value());
+  CHECK_EQ(settings->status, 200);
+  CHECK(settings->body.find("Choose what to sync") != std::string::npos);
+  CHECK(settings->body.find("offeredEngines") != std::string::npos);
+  CHECK(settings->body.find("declinedEngines") != std::string::npos);
 }
 
 SYNC_TEST(fxa, oauth_code_flow_with_scoped_keys) {
