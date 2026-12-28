@@ -35,36 +35,28 @@ Client-side setup is documented separately in
    If you use a different web server account, set `fastcgi_socket_mode` and the
    service group accordingly, or add the account to the socket's group.
 
-3. `fxa_base_url` in `/etc/ffsyncd.conf` must be the public origin users see,
-   including scheme and port. It is embedded in OAuth and token-server
-   responses. For a local HTTP test:
+3. Forward the original `Host` and `Authorization` headers. The public origin
+   in discovery and token-server responses is generated from `Host` and the
+   request scheme, so no base-URL setting is required. HAWK request
+   authentication and OAuth bearer tokens also depend on these headers. Do not
+   enable authentication stripping or rewrite the `Authorization` header.
 
-   ```ini
-   fxa_base_url = http://127.0.0.1:8080
-   ```
+   When TLS terminates at a reverse proxy, forward the original host and
+   scheme with `X-Forwarded-Host` and `X-Forwarded-Proto` (or the equivalent
+   FastCGI variables). Otherwise `ffsyncd` advertises the internal origin.
 
-   For production:
-
-   ```ini
-   fxa_base_url = https://sync.example.com
-   ```
-
-4. Forward the original `Host` and `Authorization` headers. HAWK request
-   authentication and OAuth bearer tokens depend on them. Do not enable
-   authentication stripping or rewrite the `Authorization` header.
-
-5. Forward the client address in `REMOTE_ADDR`. Failed password logins are
+4. Forward the client address in `REMOTE_ADDR`. Failed password logins are
    throttled per client IP. If ffsyncd is behind another proxy, configure that
    proxy to pass the real client address.
 
-6. Mount the service at `/`. The FxA content page, OAuth endpoints, token
+5. Mount the service at `/`. The FxA content page, OAuth endpoints, token
    server, and Sync storage paths all share the root URL.
 
-7. Keep the web server's request-body limit at or above `ffsyncd`'s
+6. Keep the web server's request-body limit at or above `ffsyncd`'s
    `max_request_bytes` (2.5 MiB by default). Increase it if you raise that
    setting.
 
-8. Use HTTPS for anything except local testing. Client-side HTTP opt-ins are
+7. Use HTTPS for anything except local testing. Client-side HTTP opt-ins are
    described in [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
 
 ## Nginx
@@ -86,7 +78,7 @@ server {
     location / {
         include fastcgi_params;
         fastcgi_param SCRIPT_NAME "";
-        fastcgi_param HTTP_HOST $host;
+        fastcgi_param HTTP_HOST $http_host;
         fastcgi_param HTTP_AUTHORIZATION $http_authorization;
         fastcgi_param REMOTE_ADDR $remote_addr;
         fastcgi_pass unix:/run/ffsyncd/ffsyncd.sock;
@@ -106,7 +98,7 @@ server {
     location / {
         include fastcgi_params;
         fastcgi_param SCRIPT_NAME "";
-        fastcgi_param HTTP_HOST $host;
+        fastcgi_param HTTP_HOST $http_host;
         fastcgi_param HTTP_AUTHORIZATION $http_authorization;
         fastcgi_param REMOTE_ADDR $remote_addr;
         fastcgi_pass unix:/run/ffsyncd/ffsyncd.sock;
@@ -189,8 +181,9 @@ If lighttpd rejects larger uploads, raise its request-body limit to at least
 - **Storage returns 401**: the web server dropped the `Host` or
   `Authorization` header, or the HAWK token expired. Verify the forwarded
   headers and the system clock.
-- **Clients cannot sign in**: `fxa_base_url` does not match the public URL, or
-  the TLS certificate is not trusted. See [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
+- **Clients cannot sign in**: the web server is not forwarding the public
+  `Host` and scheme, or the TLS certificate is not trusted. See
+  [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
 - **413 Request Entity Too Large**: raise the web server's body limit to at
   least `ffsyncd`'s `max_request_bytes`.
 - **PAM authentication fails**: the service account must be able to read

@@ -89,6 +89,34 @@ std::optional<std::string> Request::header(std::string_view name) const {
   return std::nullopt;
 }
 
+std::string Request::base_url() const {
+  const auto first_value = [](std::string_view value) {
+    const auto comma = value.find(',');
+    std::string_view first = comma == std::string_view::npos ? value : value.substr(0, comma);
+    while (!first.empty() && (first.front() == ' ' || first.front() == '\t')) {
+      first.remove_prefix(1);
+    }
+    while (!first.empty() && (first.back() == ' ' || first.back() == '\t')) {
+      first.remove_suffix(1);
+    }
+    return std::string(first);
+  };
+  const auto forwarded = [&](std::string_view name) -> std::optional<std::string> {
+    const auto value = header(name);
+    if (!value.has_value()) {
+      return std::nullopt;
+    }
+    std::string first = first_value(*value);
+    if (first.empty()) {
+      return std::nullopt;
+    }
+    return first;
+  };
+  const std::string proto = forwarded("x-forwarded-proto").value_or(scheme.empty() ? "http" : scheme);
+  const std::string host = forwarded("x-forwarded-host").value_or(forwarded("host").value_or("localhost"));
+  return proto + "://" + host;
+}
+
 std::optional<std::string> Request::query_param(std::string_view name) const {
   std::size_t position = 0;
   while (position <= query.size()) {

@@ -90,6 +90,7 @@ fastcgi_socket = /run/ffsyncd-test.sock
 ffsync_database_url = /tmp/sync-test.sqlite
 fxa_database_url = "/tmp/fxa-test.sqlite"
 worker_threads = 3
+# Deprecated but still accepted.
 fxa_base_url = https://sync.example.com
 pam_service = syncserver-test
 enable_quota = true
@@ -104,7 +105,6 @@ max_post_records = 42
   CHECK_EQ(settings->ffsync_database_url, "/tmp/sync-test.sqlite");
   CHECK_EQ(settings->fxa_database_url, "/tmp/fxa-test.sqlite");
   CHECK_EQ(settings->worker_threads, std::size_t{3});
-  CHECK_EQ(settings->fxa_base_url, "https://sync.example.com");
   CHECK_EQ(settings->pam_service, "syncserver-test");
   CHECK(settings->enable_quota);
   CHECK_EQ(settings->limits.max_post_records, std::uint32_t{42});

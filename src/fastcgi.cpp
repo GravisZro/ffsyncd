@@ -222,6 +222,11 @@ http::Request to_http_request(const CgiRequest &request) {
   http::Request result;
   result.body = request.body;
   result.remote_addr = get("REMOTE_ADDR").value_or("");
+  if (const auto scheme = get("REQUEST_SCHEME"); scheme.has_value() && !scheme->empty()) {
+    result.scheme = *scheme;
+  } else if (const auto https = get("HTTPS"); https.has_value() && (*https == "on" || *https == "1")) {
+    result.scheme = "https";
+  }
 
   const std::string method = get("REQUEST_METHOD").value_or("GET");
   result.method_text = method;

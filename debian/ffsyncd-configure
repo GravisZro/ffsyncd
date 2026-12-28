@@ -93,10 +93,6 @@ fxa_database_url = /var/lib/ffsyncd/fxa.sqlite3
 # PAM service used to verify Linux credentials.
 pam_service = syncserver
 
-# Public FxA-compatible root URL. Use the public HTTPS origin, or change the
-# scheme/port for local HTTP testing.
-fxa_base_url = https://$server_hostname
-
 # Synthetic FxA email domain, defaulting to this server's hostname.
 fxa_email_domain = $server_hostname
 EOF

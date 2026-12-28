@@ -35,6 +35,7 @@ static http::Request request(http::Method method, std::string path, std::string 
   result.query = std::move(query);
   result.body = std::move(body);
   result.remote_addr = "127.0.0.1";
+  result.scheme = "https";
   result.headers.emplace_back("host", "sync.example.com");
   if (!result.body.empty()) {
     result.headers.emplace_back("content-type", "application/json");
@@ -53,7 +54,6 @@ struct Fixture {
     settings.master_secret = "secret0";
     settings.fxa_metrics_hash_secret = "secret0";
     settings.fxa_database_url = path;
-    settings.fxa_base_url = "https://sync.example.com";
     settings.fxa_email_domain = "example.com";
     settings.fxa_client_id = "5882386c6d801776";
     settings.pam_service = "syncserver-test";
@@ -94,6 +94,13 @@ SYNC_TEST(fxa, config_and_page) {
   const auto body = nlohmann::json::parse(config->body);
   CHECK_EQ(body["auth_server_base_url"], "https://sync.example.com");
   CHECK_EQ(body["sync_tokenserver_base_url"], "https://sync.example.com");
+
+  auto forwarded = request(http::Method::Get, "/.well-known/fxa-client-configuration");
+  forwarded.headers.emplace_back("x-forwarded-host", "sync.example.org:8443");
+  forwarded.headers.emplace_back("x-forwarded-proto", "https");
+  auto forwarded_config = fixture.service->handle(forwarded, {".well-known", "fxa-client-configuration"});
+  CHECK(forwarded_config.has_value());
+  CHECK_EQ(nlohmann::json::parse(forwarded_config->body)["auth_server_base_url"], "https://sync.example.org:8443");
 
   auto openid = fixture.service->handle(request(http::Method::Get, "/.well-known/openid-configuration"),
                                         {".well-known", "openid-configuration"});

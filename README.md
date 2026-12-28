@@ -234,7 +234,6 @@ quoted, and base64 secrets keep their `=` padding.
 | `ffsync_database_url` | `/var/lib/ffsyncd/sync.sqlite3` | Sync SQLite database |
 | `fxa_database_url` | `/var/lib/ffsyncd/fxa.sqlite3` | Accounts/OAuth SQLite database |
 | `pam_service` | `syncserver` | PAM service name |
-| `fxa_base_url` | `http://localhost:8000` | Public root URL; package installs use `https://<hostname>` |
 | `fxa_email_domain` | `example.com` | Suffix for FxA emails; package installs use the server hostname |
 | `fxa_client_id` | Firefox desktop ID | Expected OAuth client |
 | `fxa_metrics_hash_secret` | `master_secret` | Metrics hash secret |
@@ -245,9 +244,10 @@ quoted, and base64 secrets keep their `=` padding.
 | `require_collection_delete_confirmation` | `false` | Require `X-Confirm-Delete: 1` |
 | `max_post_bytes`, `max_post_records`, `max_record_payload_bytes`, `max_request_bytes`, `max_total_bytes`, `max_total_records`, `max_quota_limit` | protocol defaults | Request limits |
 
-`fxa_base_url` must be the public origin clients use. Do not leave it as
-`http://localhost:8000` on a remote server: Firefox will then try to reach the
-OAuth, token-server, and storage endpoints on the client's own machine.
+The public origin advertised in `/.well-known/fxa-client-configuration`,
+OpenID discovery, and token-server responses is derived from each request. The
+web server must forward the original `Host` header, or set
+`X-Forwarded-Host`/`X-Forwarded-Proto` when it terminates TLS.
 
 Use absolute paths for `ffsync_database_url` and `fxa_database_url`. The SQLite
 parent directory must exist and be writable by the service user; with systemd,
@@ -255,8 +255,7 @@ parent directory must exist and be writable by the service user; with systemd,
 
 `/usr/sbin/ffsyncd-configure` generates a complete configuration file with a
 random 32-byte base64 `master_secret`. It uses the server hostname
-(`hostname -f`, falling back to `uname -n`) for both `fxa_base_url`
-(`https://<hostname>`) and `fxa_email_domain`:
+(`hostname -f`, falling back to `uname -n`) for `fxa_email_domain`:
 
 ```bash
 sudo ffsyncd-configure                 # create /etc/ffsyncd.conf

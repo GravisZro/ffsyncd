@@ -50,8 +50,6 @@ struct Settings {
   // PAM service name. The host must provide /etc/pam.d/<service>.
   std::string pam_service = "syncserver";
 
-  // Public FxA-compatible root URL (also the content server origin).
-  std::string fxa_base_url = "http://localhost:8000";
   std::string fxa_email_domain = "example.com";
   std::string fxa_client_id = "5882386c6d801776";
   // Shared secret for tokenlib/HAWK token signing.

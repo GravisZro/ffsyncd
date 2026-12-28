@@ -11,15 +11,9 @@ web server setup is documented in [`SERVER_CONFIG.md`](SERVER_CONFIG.md).
 
 ## Common requirements
 
-- The client must use the same public origin configured in `fxa_base_url`.
-  For example, if `/etc/ffsyncd.conf` contains:
-
-  ```ini
-  fxa_base_url = https://sync.example.com
-  ```
-
-  then Firefox and command-line clients must use
-  `https://sync.example.com`.
+- Clients must use the public origin served by the web server. `ffsyncd`
+  derives that origin from the forwarded `Host` and scheme headers, so no
+  base-URL setting is required.
 
 - Use HTTPS for anything except local testing. The client must trust the TLS
   certificate.
@@ -57,9 +51,9 @@ first, then restart Firefox after changing the preference.
 
 ## Troubleshooting
 
-- **Firefox cannot sign in**: `fxa_base_url` does not match the browser URL,
-  the site is plain HTTP without `identity.fxaccounts.allowHttp`, or the TLS
-  certificate is not trusted.
+- **Firefox cannot sign in**: the web server is not forwarding the original
+  `Host` (or `X-Forwarded-Host`) and scheme, the site is plain HTTP without
+  `identity.fxaccounts.allowHttp`, or the TLS certificate is not trusted.
 - **Firefox still contacts the old server**: disconnect the existing Sync
   account, verify `identity.fxaccounts.autoconfig.uri`, and restart Firefox.
 - **CLI login returns 401**: verify the Linux username/password and that the

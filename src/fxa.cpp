@@ -709,10 +709,10 @@ std::string FxaService::scoped_keys_json(const Account &account) const {
 std::optional<http::Response> FxaService::handle(const http::Request &request,
                                                  const std::vector<std::string> &segments) {
   if (segments.size() == 2 && segments[0] == ".well-known" && segments[1] == "fxa-client-configuration") {
-    return handle_config();
+    return handle_config(request);
   }
   if (segments.size() == 2 && segments[0] == ".well-known" && segments[1] == "openid-configuration") {
-    return handle_openid_config();
+    return handle_openid_config(request);
   }
   if (segments.empty()) {
     return handle_page(request);
@@ -761,23 +761,25 @@ std::optional<http::Response> FxaService::handle(const http::Request &request,
   return std::nullopt;
 }
 
-std::optional<http::Response> FxaService::handle_config() {
+std::optional<http::Response> FxaService::handle_config(const http::Request &request) {
+  const std::string base_url = request.base_url();
   const nlohmann::json config{
-      {"auth_server_base_url", m_settings.fxa_base_url},    {"oauth_server_base_url", m_settings.fxa_base_url},
-      {"profile_server_base_url", m_settings.fxa_base_url}, {"sync_tokenserver_base_url", m_settings.fxa_base_url},
-      {"pairing_server_base_uri", m_settings.fxa_base_url},
+      {"auth_server_base_url", base_url},    {"oauth_server_base_url", base_url},
+      {"profile_server_base_url", base_url}, {"sync_tokenserver_base_url", base_url},
+      {"pairing_server_base_uri", base_url},
   };
   return http::Response::json(200, config);
 }
 
-std::optional<http::Response> FxaService::handle_openid_config() {
+std::optional<http::Response> FxaService::handle_openid_config(const http::Request &request) {
+  const std::string base_url = request.base_url();
   const nlohmann::json config{
-      {"authorization_endpoint", m_settings.fxa_base_url + "/oauth/authorization"},
-      {"introspection_endpoint", m_settings.fxa_base_url + "/v1/introspect"},
-      {"issuer", m_settings.fxa_base_url + "/"},
-      {"jwks_uri", m_settings.fxa_base_url + "/v1/jwks"},
-      {"token_endpoint", m_settings.fxa_base_url + "/v1/oauth/token"},
-      {"userinfo_endpoint", m_settings.fxa_base_url + "/v1/profile"},
+      {"authorization_endpoint", base_url + "/oauth/authorization"},
+      {"introspection_endpoint", base_url + "/v1/introspect"},
+      {"issuer", base_url + "/"},
+      {"jwks_uri", base_url + "/v1/jwks"},
+      {"token_endpoint", base_url + "/v1/oauth/token"},
+      {"userinfo_endpoint", base_url + "/v1/profile"},
   };
   return http::Response::json(200, config);
 }
@@ -1184,7 +1186,7 @@ std::optional<http::Response> FxaService::handle_token_server(const http::Reques
                               codec::base64url_encode_nopad(std::span<const std::byte>(fingerprint.data(), 16));
 
   const hawk::MakeTokenPlaintext plaintext{
-      .node = m_settings.fxa_base_url,
+      .node = request.base_url(),
       .fxa_kid = fxa_kid,
       .fxa_uid = fxa_uid,
       .hashed_device_id = hashed_device_id,
@@ -1203,7 +1205,7 @@ std::optional<http::Response> FxaService::handle_token_server(const http::Reques
                {"id", token->id},
                {"key", token->derived_secret},
                {"uid", (*account)->linux_uid},
-               {"api_endpoint", m_settings.fxa_base_url + "/1.5/" + std::to_string((*account)->linux_uid)},
+               {"api_endpoint", request.base_url() + "/1.5/" + std::to_string((*account)->linux_uid)},
                {"duration", m_settings.token_duration},
                {"hashed_fxa_uid", hashed_fxa_uid},
                {"hashalg", "sha256"},

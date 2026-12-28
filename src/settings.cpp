@@ -112,8 +112,9 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     settings.pam_service = value;
     return std::nullopt;
   }
+  // Deprecated: the public origin is derived from each request. Accept the
+  // key so existing configuration files keep working.
   if (key == "fxa_base_url") {
-    settings.fxa_base_url = value;
     return std::nullopt;
   }
   if (key == "fxa_email_domain") {

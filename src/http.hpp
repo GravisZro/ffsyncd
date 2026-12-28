@@ -32,11 +32,16 @@ struct Request {
   std::string query;
   // Client address as reported by the FastCGI REMOTE_ADDR parameter.
   std::string remote_addr;
+  // Request scheme from REQUEST_SCHEME or HTTPS.
+  std::string scheme = "http";
   std::vector<std::pair<std::string, std::string>> headers;
   std::string body;
 
   [[nodiscard]] std::optional<std::string> header(std::string_view name) const;
   [[nodiscard]] std::optional<std::string> query_param(std::string_view name) const;
+  // Public origin derived from Host/X-Forwarded-Host and
+  // scheme/X-Forwarded-Proto.
+  [[nodiscard]] std::string base_url() const;
 };
 
 struct Response {

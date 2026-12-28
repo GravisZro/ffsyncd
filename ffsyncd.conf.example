@@ -21,8 +21,7 @@ fxa_database_url = /var/lib/ffsyncd/fxa.sqlite3
 # PAM service name. The host must provide /etc/pam.d/<name>.
 pam_service = syncserver
 
-# Public FxA-compatible root URL.
-fxa_base_url = https://sync.example.com
+# Synthetic FxA email domain.
 fxa_email_domain = example.com
 # fxa_client_id = 5882386c6d801776
 # token_duration = 3600
