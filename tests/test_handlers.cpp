@@ -441,6 +441,37 @@ SYNC_TEST(handlers, hawk_token_authenticates_storage) {
   CHECK_EQ(response.status, 200);
 }
 
+SYNC_TEST(handlers, hawk_token_uses_https_default_port) {
+  AppFixture fixture;
+  auto token =
+      hawk::make_token(hawk::MakeTokenPlaintext{.node = "https://sync.example.com",
+                                                .fxa_kid = "0000000000001-qqo",
+                                                .fxa_uid = "alice",
+                                                .hashed_device_id = "device",
+                                                .hashed_fxa_uid = "uid",
+                                                .expires = static_cast<std::uint64_t>(std::time(nullptr) + 3600),
+                                                .uid = static_cast<std::int64_t>(kAliceUid),
+                                                .tokenserver_origin = "rust"},
+                       fixture.settings.master_secret);
+  CHECK(token.has_value());
+
+  const std::string ts = std::to_string(std::time(nullptr));
+  const std::string resource = "/1.5/1000/info/collections";
+  const std::string normalized =
+      "hawk.1.header\n" + ts + "\nnonce1\nGET\n" + resource + "\nsync.example.com\n443\n\n\n";
+  const auto mac = crypto::hmac_sha256(token->derived_secret, normalized);
+  const std::string header =
+      "Hawk id=\"" + token->id + "\", mac=\"" + codec::base64_encode(mac) + "\", nonce=\"nonce1\", ts=\"" + ts + "\"";
+
+  auto request = fixture.request(kAliceUid, http::Method::Get, resource, {}, {}, {}, false);
+  request.scheme = "https";
+  request.headers.clear();
+  request.headers.emplace_back("host", "sync.example.com");
+  request.headers.emplace_back("authorization", header);
+  auto response = fixture.app->handle(request);
+  CHECK_EQ(response.status, 200);
+}
+
 SYNC_TEST(handlers, declared_batch_size_is_checked) {
   AppFixture fixture;
   auto request = fixture.request(kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", {}, "[]");

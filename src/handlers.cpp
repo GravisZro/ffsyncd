@@ -39,10 +39,10 @@ static std::string host_without_port(std::string_view host) {
   return colon == std::string_view::npos ? std::string(host) : std::string(host.substr(0, colon));
 }
 
-static std::optional<std::uint16_t> port_from_host(std::string_view host) {
+static std::optional<std::uint16_t> port_from_host(std::string_view host, std::string_view scheme) {
   const auto colon = host.rfind(':');
   if (colon == std::string_view::npos) {
-    return 80;
+    return scheme == "https" ? 443 : 80;
   }
   std::uint32_t port = 0;
   const auto text = host.substr(colon + 1);
@@ -553,7 +553,7 @@ std::expected<UserIdentity, ApiError> Application::authenticate(const http::Requ
     if (!host_header.has_value()) {
       return std::unexpected(ApiError::unauthorized("Missing Host header"));
     }
-    const auto port = port_from_host(*host_header);
+    const auto port = port_from_host(*host_header, request.scheme);
     if (!port.has_value()) {
       return std::unexpected(ApiError::unauthorized("Invalid Host header"));
     }
