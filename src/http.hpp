@@ -34,12 +34,16 @@ struct Request {
   std::string remote_addr;
   // Request scheme from REQUEST_SCHEME or HTTPS.
   std::string scheme = "http";
+  // Server identity from the FastCGI SERVER_NAME parameter.
+  std::string server_name;
+  // Server port from the FastCGI SERVER_PORT parameter. Zero means unknown.
+  std::uint16_t server_port = 0;
   std::vector<std::pair<std::string, std::string>> headers;
   std::string body;
 
   [[nodiscard]] std::optional<std::string> header(std::string_view name) const;
   [[nodiscard]] std::optional<std::string> query_param(std::string_view name) const;
-  // Public origin derived from the Host header (FastCGI HTTP_HOST) and the
+  // Public origin derived from FastCGI SERVER_NAME/SERVER_PORT and the
   // request scheme.
   [[nodiscard]] std::string base_url() const;
 };

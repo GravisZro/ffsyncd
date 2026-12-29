@@ -835,7 +835,7 @@ std::optional<http::Response> FxaService::handle_login(const http::Request &requ
     m_login_throttle->record_success(ip);
   }
 
-  const std::string email_domain = host_without_port(request.header("host").value_or("localhost"));
+  const std::string email_domain = request.server_name.empty() ? "localhost" : request.server_name;
   auto account = account_for(identity->username, identity->uid, email_domain);
   if (!account.has_value()) {
     return fxa_error(500, 999, "Account lookup failed");
@@ -904,7 +904,7 @@ std::optional<http::Response> FxaService::handle_cli_login(const http::Request &
     m_login_throttle->record_success(ip);
   }
 
-  const std::string email_domain = host_without_port(request.header("host").value_or("localhost"));
+  const std::string email_domain = request.server_name.empty() ? "localhost" : request.server_name;
   auto account = account_for(identity->username, identity->uid, email_domain);
   if (!account.has_value()) {
     return fxa_error(500, 999, "Account lookup failed");

@@ -91,7 +91,6 @@ ffsync_database_url = /tmp/sync-test.sqlite
 fxa_database_url = "/tmp/fxa-test.sqlite"
 worker_threads = 3
 # Deprecated but still accepted.
-fxa_base_url = https://sync.example.com
 fxa_email_domain = example.com
 pam_service = syncserver-test
 enable_quota = true

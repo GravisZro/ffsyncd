@@ -12,8 +12,8 @@ web server setup is documented in [`SERVER_CONFIG.md`](SERVER_CONFIG.md).
 ## Common requirements
 
 - Clients must use the public origin served by the web server. `ffsyncd`
-  derives that origin from the FastCGI `HTTP_HOST` parameter and the request
-  scheme, so no base-URL setting is required.
+  derives that origin from the FastCGI `SERVER_NAME`/`SERVER_PORT` parameters
+  and the request scheme, so no base-URL setting is required.
 
 - Use HTTPS for anything except local testing. The client must trust the TLS
   certificate.
@@ -51,8 +51,8 @@ first, then restart Firefox after changing the preference.
 
 ## Troubleshooting
 
-- **Firefox cannot sign in**: the web server is not passing the original
-  `HTTP_HOST` and request scheme, the site is plain HTTP without
+- **Firefox cannot sign in**: the web server is not passing the public
+  `SERVER_NAME` and request scheme, the site is plain HTTP without
   `identity.fxaccounts.allowHttp`, or the TLS certificate is not trusted.
 - **Firefox still contacts the old server**: disconnect the existing Sync
   account, verify `identity.fxaccounts.autoconfig.uri`, and restart Firefox.

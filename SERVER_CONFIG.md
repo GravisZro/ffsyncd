@@ -35,12 +35,13 @@ Client-side setup is documented separately in
    If you use a different web server account, set `fastcgi_socket_mode` and the
    service group accordingly, or add the account to the socket's group.
 
-3. Pass the original host as the FastCGI `HTTP_HOST` parameter and the request
-   scheme as `REQUEST_SCHEME` or `HTTPS`. The public origin in discovery and
-   token-server responses is generated from `HTTP_HOST` and the scheme, so no
-   base-URL setting is required. HAWK request authentication and OAuth bearer
-   tokens also depend on the `Authorization` header. Do not enable
-   authentication stripping or rewrite that header.
+3. Set the FastCGI `SERVER_NAME` parameter to the public hostname and the
+   request scheme as `REQUEST_SCHEME` or `HTTPS`. The public origin in
+   discovery and token-server responses is generated from `SERVER_NAME`,
+   `SERVER_PORT`, and the scheme, so no base-URL setting is required. HAWK
+   request authentication and OAuth bearer tokens also depend on the
+   `Authorization` header. Do not enable authentication stripping or rewrite
+   that header.
 
 4. Forward the client address in `REMOTE_ADDR`. Failed password logins are
    throttled per client IP. If ffsyncd is behind another proxy, configure that
@@ -75,7 +76,7 @@ server {
     location / {
         include fastcgi_params;
         fastcgi_param SCRIPT_NAME "";
-        fastcgi_param HTTP_HOST $http_host;
+        fastcgi_param SERVER_NAME $server_name;
         fastcgi_param HTTP_AUTHORIZATION $http_authorization;
         fastcgi_param REMOTE_ADDR $remote_addr;
         fastcgi_pass unix:/run/ffsyncd/ffsyncd.sock;
@@ -95,7 +96,7 @@ server {
     location / {
         include fastcgi_params;
         fastcgi_param SCRIPT_NAME "";
-        fastcgi_param HTTP_HOST $http_host;
+        fastcgi_param SERVER_NAME $server_name;
         fastcgi_param HTTP_AUTHORIZATION $http_authorization;
         fastcgi_param REMOTE_ADDR $remote_addr;
         fastcgi_pass unix:/run/ffsyncd/ffsyncd.sock;
@@ -179,7 +180,7 @@ If lighttpd rejects larger uploads, raise its request-body limit to at least
   `Authorization` header, or the HAWK token expired. Verify the forwarded
   headers and the system clock.
 - **Clients cannot sign in**: the web server is not passing the public
-  `HTTP_HOST` and scheme, or the TLS certificate is not trusted. See
+  `SERVER_NAME` and scheme, or the TLS certificate is not trusted. See
   [`CLIENT_CONFIG.md`](CLIENT_CONFIG.md).
 - **413 Request Entity Too Large**: raise the web server's body limit to at
   least `ffsyncd`'s `max_request_bytes`.

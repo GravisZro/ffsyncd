@@ -215,6 +215,9 @@ SYNC_TEST(fastcgi, to_http_request_synthesises_host) {
   const http::Request request = fastcgi::to_http_request(cgi);
   CHECK_EQ(request.path, "/index");
   CHECK_EQ(*request.header("host"), "sync.example.com");
+  CHECK_EQ(request.server_name, "sync.example.com");
+  CHECK_EQ(request.server_port, std::uint16_t{443});
+  CHECK_EQ(request.base_url(), "https://sync.example.com");
 }
 
 SYNC_TEST(fastcgi, cgi_response_encoding) {

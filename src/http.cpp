@@ -90,10 +90,11 @@ std::optional<std::string> Request::header(std::string_view name) const {
 }
 
 std::string Request::base_url() const {
-  // HTTP_HOST is exposed as the Host header by the FastCGI front end.
-  const auto host = header("host");
-  const std::string origin_host = host.has_value() && !host->empty() ? *host : "localhost";
-  return (scheme.empty() ? "http" : scheme) + "://" + origin_host;
+  const std::string proto = scheme.empty() ? "http" : scheme;
+  const std::string host = server_name.empty() ? "localhost" : server_name;
+  const bool default_port =
+      server_port == 0 || (proto == "http" && server_port == 80) || (proto == "https" && server_port == 443);
+  return proto + "://" + host + (default_port ? "" : ":" + std::to_string(server_port));
 }
 
 std::optional<std::string> Request::query_param(std::string_view name) const {

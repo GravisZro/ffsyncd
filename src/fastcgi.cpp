@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
@@ -226,6 +227,14 @@ http::Request to_http_request(const CgiRequest &request) {
     result.scheme = *scheme;
   } else if (const auto https = get("HTTPS"); https.has_value() && (*https == "on" || *https == "1")) {
     result.scheme = "https";
+  }
+  result.server_name = get("SERVER_NAME").value_or("localhost");
+  if (const auto port = get("SERVER_PORT"); port.has_value()) {
+    std::uint32_t value = 0;
+    const auto parsed = std::from_chars(port->data(), port->data() + port->size(), value);
+    if (parsed.ec == std::errc{} && parsed.ptr == port->data() + port->size() && value <= 65535) {
+      result.server_port = static_cast<std::uint16_t>(value);
+    }
   }
 
   const std::string method = get("REQUEST_METHOD").value_or("GET");

@@ -96,6 +96,8 @@ struct AppFixture {
     request.query = std::move(query);
     request.body = std::move(body);
     request.remote_addr = "127.0.0.1";
+    request.server_name = "localhost";
+    request.server_port = 8000;
     request.headers.emplace_back("host", "localhost:8000");
     if (authenticate) {
       request.headers.emplace_back("authorization", basic_header(username, password));
@@ -134,6 +136,8 @@ static http::Request fixture_request(http::Method method, std::string path, std:
   request.method_text = method == http::Method::Post ? "POST" : "GET";
   request.path = std::move(path);
   request.body = std::move(body);
+  request.server_name = "localhost";
+  request.server_port = 8000;
   request.headers.emplace_back("host", "localhost:8000");
   if (!request.body.empty()) {
     request.headers.emplace_back("content-type", "application/json");

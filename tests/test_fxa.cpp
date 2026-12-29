@@ -36,6 +36,8 @@ static http::Request request(http::Method method, std::string path, std::string 
   result.body = std::move(body);
   result.remote_addr = "127.0.0.1";
   result.scheme = "https";
+  result.server_name = "sync.example.com";
+  result.server_port = 443;
   result.headers.emplace_back("host", "sync.example.com");
   if (!result.body.empty()) {
     result.headers.emplace_back("content-type", "application/json");
@@ -95,8 +97,8 @@ SYNC_TEST(fxa, config_and_page) {
   CHECK_EQ(body["sync_tokenserver_base_url"], "https://sync.example.com");
 
   auto alternate = request(http::Method::Get, "/.well-known/fxa-client-configuration");
-  alternate.headers.clear();
-  alternate.headers.emplace_back("host", "sync.example.org:8443");
+  alternate.server_name = "sync.example.org";
+  alternate.server_port = 8443;
   auto alternate_config = fixture.service->handle(alternate, {".well-known", "fxa-client-configuration"});
   CHECK(alternate_config.has_value());
   CHECK_EQ(nlohmann::json::parse(alternate_config->body)["auth_server_base_url"], "https://sync.example.org:8443");
