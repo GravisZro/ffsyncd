@@ -28,6 +28,7 @@
 namespace ffsync {
 
 static constexpr std::int64_t kCodeLifetime = 600;
+static constexpr std::int64_t kSessionLifetime = 30 * 24 * 60 * 60;
 static constexpr std::int64_t kHawkLeewaySeconds = 60;
 static constexpr std::int64_t kAccessTokenLifetime = 6 * 60 * 60;
 static constexpr std::int64_t kRefreshTokenLifetime = 30 * 24 * 60 * 60;
@@ -185,6 +186,21 @@ template <typename Function> static auto guard(Function &&function) -> std::invo
   }
 }
 
+// Drop rows that can no longer be used so the FxA database does not grow forever.
+static void purge_expired_rows(sqlite3 *db, std::int64_t now) {
+  FxaStatement codes(db, "DELETE FROM oauth_codes WHERE created_at < ?");
+  codes.bind_int(1, now - kCodeLifetime);
+  codes.execute();
+
+  FxaStatement tokens(db, "DELETE FROM oauth_tokens WHERE expires_at <= ?");
+  tokens.bind_int(1, now);
+  tokens.execute();
+
+  FxaStatement sessions(db, "DELETE FROM sessions WHERE created_at < ?");
+  sessions.bind_int(1, now - kSessionLifetime);
+  sessions.execute();
+}
+
 static std::map<std::string, std::string, std::less<>> parse_form(std::string_view body) {
   std::map<std::string, std::string, std::less<>> fields;
   std::size_t position = 0;
@@ -211,6 +227,15 @@ static std::map<std::string, std::string, std::less<>> parse_form(std::string_vi
 static std::string_view field(const std::map<std::string, std::string, std::less<>> &fields, std::string_view name) {
   const auto iterator = fields.find(name);
   return iterator == fields.end() ? std::string_view{} : iterator->second;
+}
+
+// Read a string member without throwing when the JSON value has another type.
+static std::string string_field(const nlohmann::json &body, std::string_view name, std::string fallback = {}) {
+  const auto iterator = body.find(name);
+  if (iterator == body.end() || !iterator->is_string()) {
+    return fallback;
+  }
+  return iterator->get<std::string>();
 }
 
 static http::Response fxa_error(int status, int errno_value, std::string message) {
@@ -250,6 +275,16 @@ static std::string_view client_ip(const http::Request &request) {
 
 static bool is_valid_email_local(std::string_view username) {
   return !username.empty() && std::all_of(username.begin(), username.end(), [](unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+           c == '-';
+  });
+}
+
+static bool is_valid_device_id(std::string_view id) {
+  if (id.empty() || id.size() > 64) {
+    return false;
+  }
+  return std::all_of(id.begin(), id.end(), [](unsigned char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' ||
            c == '-';
   });
@@ -486,10 +521,13 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_
     const std::string uid = crypto::sha256_hex(username).substr(0, 32);
     const std::string email = std::string(username) + "@" + std::string(email_domain);
 
-    FxaStatement select(connection.db, "SELECT uid, username, email, linux_uid, scoped_key, "
-                                       "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
-    select.bind_text(1, uid);
-    if (select.next()) {
+    const auto read_account = [&]() -> std::optional<Account> {
+      FxaStatement select(connection.db, "SELECT uid, username, email, linux_uid, scoped_key, "
+                                         "scoped_kid, key_a, key_b, created_at FROM accounts WHERE uid = ?");
+      select.bind_text(1, uid);
+      if (!select.next()) {
+        return std::nullopt;
+      }
       return Account{.uid = select.column_text(0),
                      .username = select.column_text(1),
                      .email = select.column_text(2),
@@ -499,6 +537,10 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_
                      .key_a = select.column_text(6),
                      .key_b = select.column_text(7),
                      .created_at = select.column_int64(8)};
+    };
+
+    if (auto existing = read_account(); existing.has_value()) {
+      return *existing;
     }
 
     const std::string key_a = codec::base64url_encode_nopad(crypto::random_bytes(32));
@@ -513,7 +555,8 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_
                             codec::base64url_encode_nopad(std::span<const std::byte>(fingerprint.data(), 16));
 
     FxaStatement insert(connection.db, "INSERT INTO accounts(uid, username, email, linux_uid, scoped_key, "
-                                       "scoped_kid, key_a, key_b, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)");
+                                       "scoped_kid, key_a, key_b, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                                       "ON CONFLICT(uid) DO NOTHING");
     insert.bind_text(1, uid);
     insert.bind_text(2, username);
     insert.bind_text(3, email);
@@ -524,6 +567,15 @@ std::expected<FxaService::Account, DbError> FxaService::account_for(std::string_
     insert.bind_text(8, key_b);
     insert.bind_int(9, now_seconds());
     insert.execute();
+
+    if (sqlite3_changes(connection.db) == 0) {
+      // A concurrent first login created the account; use the winning row so both
+      // requests agree on the scoped keys.
+      if (auto raced = read_account(); raced.has_value()) {
+        return *raced;
+      }
+      return std::unexpected(DbError::internal("account creation race"));
+    }
 
     return Account{.uid = uid,
                    .username = std::string(username),
@@ -576,6 +628,7 @@ std::expected<std::optional<FxaService::Account>, DbError> FxaService::account_b
 std::expected<std::string, DbError> FxaService::create_session(std::string_view uid) {
   return guard([&]() -> std::expected<std::string, DbError> {
     FxaConnection connection = open_connection(m_path, true);
+    purge_expired_rows(connection.db, now_seconds());
     const std::string token = random_hex(32);
     const auto token_bytes = codec::hex_decode(token);
     if (!token_bytes.has_value()) {
@@ -678,6 +731,9 @@ FxaService::authenticate_session(const http::Request &request) {
     if (!actual.has_value() || !crypto::constant_time_equal(mac, *actual)) {
       return std::optional<Session>{};
     }
+    if (!hawk::verify_payload_hash(parsed->hash, request.header("content-type").value_or(""), request.body)) {
+      return std::optional<Session>{};
+    }
     if (!m_nonce_cache.check_and_record(parsed->id, parsed->ts, parsed->nonce, now, kHawkLeewaySeconds)) {
       return std::optional<Session>{};
     }
@@ -711,6 +767,7 @@ std::expected<std::string, DbError> FxaService::issue_access_token(std::string_v
                                                                    std::string_view scope) {
   return guard([&]() -> std::expected<std::string, DbError> {
     FxaConnection connection = open_connection(m_path, true);
+    purge_expired_rows(connection.db, now_seconds());
     const std::string token = random_token();
     FxaStatement insert(connection.db, "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, "
                                        "created_at, expires_at) VALUES(?, ?, ?, ?, 'access', ?, ?)");
@@ -933,8 +990,8 @@ std::optional<http::Response> FxaService::handle_cli_login(const http::Request &
   if (body.is_discarded() || !body.is_object()) {
     return fxa_error(400, 107, "Invalid JSON body");
   }
-  const std::string username = body.value("username", "");
-  const std::string password = body.value("password", "");
+  const std::string username = string_field(body, "username");
+  const std::string password = string_field(body, "password");
   if (!is_valid_email_local(username) || password.empty()) {
     if (m_login_throttle != nullptr) {
       m_login_throttle->record_failure(ip, login_time);
@@ -964,7 +1021,7 @@ std::optional<http::Response> FxaService::handle_cli_login(const http::Request &
   if (!session_token.has_value()) {
     return fxa_error(500, 999, "Session creation failed");
   }
-  const std::string client_id = body.value("client_id", m_settings.fxa_client_id);
+  const std::string client_id = string_field(body, "client_id", m_settings.fxa_client_id);
   auto access = issue_access_token(account->uid, client_id, kOldSyncScope);
   auto refresh = issue_refresh_token(account->uid, client_id, kOldSyncScope);
   if (!access.has_value() || !refresh.has_value()) {
@@ -998,12 +1055,12 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
   if (body.is_discarded() || !body.is_object()) {
     return fxa_error(400, 107, "Invalid JSON body");
   }
-  const std::string grant = body.value("grant_type", "");
+  const std::string grant = string_field(body, "grant_type");
 
   if (grant == "authorization_code") {
-    const std::string code = body.value("code", "");
-    const std::string client_id = body.value("client_id", "");
-    const std::string verifier = body.value("code_verifier", "");
+    const std::string code = string_field(body, "code");
+    const std::string client_id = string_field(body, "client_id");
+    const std::string verifier = string_field(body, "code_verifier");
     if (code.empty() || client_id.empty()) {
       return fxa_error(400, 108, "Missing parameters");
     }
@@ -1034,6 +1091,29 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
         codec::base64url_encode_nopad(crypto::sha256(verifier)) != challenge) {
       return fxa_error(400, 109, "Invalid code verifier");
     }
+
+    // Encrypt the scoped keys before the code is consumed: a bad keys_jwk must
+    // fail the exchange without burning the code.
+    std::optional<std::string> keys_jwe;
+    if (!keys_jwk.empty()) {
+      auto account = account_by_uid(uid);
+      if (!account.has_value()) {
+        return fxa_error(500, 999, "Account lookup failed");
+      }
+      if (!account->has_value()) {
+        return fxa_error(400, 108, "Unknown account");
+      }
+      auto jwk_json = codec::base64_decode(keys_jwk);
+      if (!jwk_json.has_value()) {
+        return fxa_error(400, 108, "Invalid keys_jwk");
+      }
+      auto encrypted = jwe::encrypt(crypto::as_string_view(*jwk_json), scoped_keys_json(**account));
+      if (!encrypted.has_value()) {
+        return fxa_error(400, 108, "Invalid keys_jwk");
+      }
+      keys_jwe = std::move(*encrypted);
+    }
+
     FxaStatement mark(connection.db, "UPDATE oauth_codes SET used = 1 WHERE code = ? AND used = 0");
     mark.bind_text(1, code);
     mark.execute();
@@ -1053,22 +1133,15 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
                             {"scope", scope},
                             {"expires_in", kAccessTokenLifetime},
                             {"token_type", "bearer"}};
-    if (!keys_jwk.empty()) {
-      auto account = account_by_uid(uid);
-      auto jwk_json = codec::base64_decode(keys_jwk);
-      if (account.has_value() && account->has_value() && jwk_json.has_value()) {
-        auto keys_jwe = jwe::encrypt(crypto::as_string_view(*jwk_json), scoped_keys_json(**account));
-        if (keys_jwe.has_value()) {
-          response["keys_jwe"] = *keys_jwe;
-        }
-      }
+    if (keys_jwe.has_value()) {
+      response["keys_jwe"] = *keys_jwe;
     }
     return http::Response::json(200, response);
   }
 
   if (grant == "refresh_token") {
-    const std::string refresh = body.value("refresh_token", "");
-    const std::string client_id = body.value("client_id", "");
+    const std::string refresh = string_field(body, "refresh_token");
+    const std::string client_id = string_field(body, "client_id");
     if (refresh.empty() || client_id.empty()) {
       return fxa_error(400, 108, "Missing parameters");
     }
@@ -1099,8 +1172,8 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
     if (!session.has_value() || !session->has_value()) {
       return unauthorized();
     }
-    const std::string scope = body.value("scope", "");
-    auto access = issue_access_token((*session)->uid, body.value("client_id", ""), scope);
+    const std::string scope = string_field(body, "scope");
+    auto access = issue_access_token((*session)->uid, string_field(body, "client_id"), scope);
     if (!access.has_value()) {
       return fxa_error(500, 999, "Token creation failed");
     }
@@ -1195,11 +1268,23 @@ std::optional<http::Response> FxaService::handle_device(const http::Request &req
   if (body.is_discarded() || !body.is_object()) {
     return fxa_error(400, 107, "Invalid JSON body");
   }
-  const std::string name = body.value("name", "Firefox");
-  const std::string type = body.value("type", "desktop");
-  const std::string id = random_hex(16);
+  const std::string name = string_field(body, "name", "Firefox");
+  const std::string type = string_field(body, "type", "desktop");
+  const std::string requested_id = string_field(body, "id");
+  const std::string id = requested_id.empty() ? random_hex(16) : requested_id;
+  if (!is_valid_device_id(id)) {
+    return fxa_error(400, 108, "Invalid device id");
+  }
   FxaConnection connection = open_connection(m_path, true);
-  FxaStatement insert(connection.db, "INSERT INTO devices(id, uid, name, type, created_at) VALUES(?, ?, ?, ?, ?)");
+  FxaStatement owner(connection.db, "SELECT uid FROM devices WHERE id = ?");
+  owner.bind_text(1, id);
+  if (owner.next() && owner.column_text(0) != (*session)->uid) {
+    return fxa_error(400, 108, "Device id already in use");
+  }
+  // The client owns the device id, so a re-registration updates the existing row
+  // instead of creating a duplicate.
+  FxaStatement insert(connection.db, "INSERT INTO devices(id, uid, name, type, created_at) VALUES(?, ?, ?, ?, ?) "
+                                     "ON CONFLICT(id) DO UPDATE SET name = excluded.name, type = excluded.type");
   insert.bind_text(1, id);
   insert.bind_text(2, (*session)->uid);
   insert.bind_text(3, name);
@@ -1219,7 +1304,7 @@ std::optional<http::Response> FxaService::handle_oauth_destroy(const http::Reque
   if (body.is_discarded() || !body.is_object()) {
     return fxa_error(400, 107, "Invalid JSON body");
   }
-  const std::string token = body.value("token", body.value("refresh_token", ""));
+  const std::string token = string_field(body, "token", string_field(body, "refresh_token"));
   if (!token.empty()) {
     FxaConnection connection = open_connection(m_path, true);
     FxaStatement remove(connection.db, "DELETE FROM oauth_tokens WHERE token_hash = ?");

@@ -30,9 +30,18 @@ std::chrono::seconds LoginThrottle::seconds_until(TimePoint now, TimePoint until
   return std::chrono::seconds{seconds > 0 ? seconds : 1};
 }
 
-void LoginThrottle::prune(TimePoint now) {
+void LoginThrottle::prune(TimePoint now) const {
   for (auto iterator = m_entries.begin(); iterator != m_entries.end();) {
     if (now - iterator->second.last_failure > kEntryLifetime) {
+      iterator = m_entries.erase(iterator);
+    } else {
+      ++iterator;
+    }
+  }
+  // Even when every entry is still within its lifetime, keep the table bounded by
+  // dropping entries that are not currently blocking anyone.
+  for (auto iterator = m_entries.begin(); m_entries.size() >= kMaxEntries && iterator != m_entries.end();) {
+    if (iterator->second.blocked_until <= now) {
       iterator = m_entries.erase(iterator);
     } else {
       ++iterator;
@@ -42,6 +51,9 @@ void LoginThrottle::prune(TimePoint now) {
 
 LoginThrottle::Decision LoginThrottle::check(std::string_view ip, TimePoint now) const {
   std::lock_guard lock(m_mutex);
+  if (m_entries.size() >= kPruneThreshold) {
+    prune(now);
+  }
   const auto iterator = m_entries.find(key_for(ip));
   if (iterator == m_entries.end() || iterator->second.blocked_until <= now) {
     return {};

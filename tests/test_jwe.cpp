@@ -64,6 +64,34 @@ SYNC_TEST(jwe, wrong_key_is_rejected) {
   CHECK(!jwe::decrypt(*compact, other->private_jwk).has_value());
 }
 
+SYNC_TEST(jwe, empty_plaintext_roundtrip) {
+  auto keypair = jwe::generate_keypair();
+  CHECK(keypair.has_value());
+
+  auto compact = jwe::encrypt(keypair->public_jwk, "");
+  CHECK(compact.has_value());
+
+  auto decrypted = jwe::decrypt(*compact, keypair->private_jwk);
+  CHECK(decrypted.has_value());
+  CHECK_EQ(*decrypted, std::string());
+}
+
+SYNC_TEST(jwe, empty_ciphertext_is_rejected) {
+  auto keypair = jwe::generate_keypair();
+  CHECK(keypair.has_value());
+  auto compact = jwe::encrypt(keypair->public_jwk, "x");
+  CHECK(compact.has_value());
+
+  // header .. iv . ciphertext . tag -> header .. iv .. tag
+  const auto first = compact->find('.');
+  const auto second = compact->find('.', first + 1);
+  const auto third = compact->find('.', second + 1);
+  const auto fourth = compact->find('.', third + 1);
+  CHECK(fourth != std::string::npos);
+  const std::string tampered = compact->substr(0, third + 1) + compact->substr(fourth);
+  CHECK(!jwe::decrypt(tampered, keypair->private_jwk).has_value());
+}
+
 SYNC_TEST(jwe, malformed_input_is_rejected) {
   CHECK(!jwe::encrypt("not a jwk", "x").has_value());
   CHECK(!jwe::decrypt("a.b.c", "{}").has_value());

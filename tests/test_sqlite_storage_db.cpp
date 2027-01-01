@@ -156,7 +156,8 @@ SYNC_TEST(sqlite_db, collection_counts_usage_and_ids) {
   CHECK_EQ(full->items.size(), std::size_t{3});
 }
 
-SYNC_TEST(sqlite_db, pagination_uses_next_offset) {  TempDb fixture;
+SYNC_TEST(sqlite_db, pagination_uses_next_offset) {
+  TempDb fixture;
   auto writer = fixture.db.open_session();
   begin_write(*writer);
   std::vector<PostBso> bsos{
@@ -428,4 +429,135 @@ SYNC_TEST(sqlite_db, zero_ttl_rows_are_immediately_invisible) {
   auto counts = reader->get_collection_counts(1);
   CHECK(counts.has_value());
   CHECK(!counts->contains("bookmarks"));
+}
+
+SYNC_TEST(sqlite_db, batch_append_merges_partial_updates) {
+  TempDb fixture;
+  auto writer = fixture.db.open_session();
+  begin_write(*writer);
+  auto batch = writer->create_batch(1, "bookmarks", {});
+  CHECK(batch.has_value());
+
+  std::vector<PostBso> full{PostBso{.id = "a", .sortindex = 7, .payload = "original"}};
+  CHECK(writer->append_to_batch(1, "bookmarks", *batch, full).has_value());
+
+  // A later partial append must not clear the payload or sortindex.
+  std::vector<PostBso> partial{PostBso{.id = "a", .ttl = 3600}};
+  CHECK(writer->append_to_batch(1, "bookmarks", *batch, partial).has_value());
+
+  CHECK(writer->commit_batch(1, "bookmarks", batch->id).has_value());
+  CHECK(writer->commit().has_value());
+
+  auto reader = fixture.db.open_session();
+  begin_read(*reader);
+  auto bso = reader->get_bso(1, "bookmarks", "a");
+  CHECK(bso.has_value());
+  CHECK(bso->has_value());
+  CHECK_EQ((*bso)->payload, "original");
+  CHECK_EQ((*bso)->sortindex.value_or(0), std::int32_t{7});
+}
+
+SYNC_TEST(sqlite_db, batch_create_creates_a_new_collection) {
+  TempDb fixture;
+  auto writer = fixture.db.open_session();
+  begin_write(*writer);
+
+  // No prior write: the batch is the first operation on this collection.
+  auto batch = writer->create_batch(1, "customcoll", {});
+  CHECK(batch.has_value());
+
+  std::vector<PostBso> bsos{PostBso{.id = "c1", .payload = "one"}};
+  CHECK(writer->append_to_batch(1, "customcoll", *batch, bsos).has_value());
+  CHECK(writer->commit_batch(1, "customcoll", batch->id).has_value());
+  CHECK(writer->commit().has_value());
+
+  auto reader = fixture.db.open_session();
+  begin_read(*reader);
+  auto bso = reader->get_bso(1, "customcoll", "c1");
+  CHECK(bso.has_value());
+  CHECK(bso->has_value());
+  CHECK_EQ((*bso)->payload, "one");
+}
+
+SYNC_TEST(sqlite_db, deleting_data_purges_pending_batches) {
+  {
+    TempDb fixture;
+    auto writer = fixture.db.open_session();
+    begin_write(*writer);
+    CHECK(writer->put_bso(make_bso(1, "seed", "x")).has_value());
+    auto batch = writer->create_batch(1, "bookmarks", {});
+    CHECK(batch.has_value());
+    std::vector<PostBso> pending{PostBso{.id = "pending", .payload = "pending"}};
+    CHECK(writer->append_to_batch(1, "bookmarks", *batch, pending).has_value());
+
+    CHECK(writer->delete_collection(1, "bookmarks").has_value());
+    auto committed = writer->commit_batch(1, "bookmarks", batch->id);
+    CHECK(!committed.has_value());
+    CHECK(writer->commit().has_value());
+  }
+  {
+    TempDb fixture;
+    auto writer = fixture.db.open_session();
+    begin_write(*writer);
+    CHECK(writer->put_bso(make_bso(1, "seed", "x")).has_value());
+    auto batch = writer->create_batch(1, "bookmarks", {});
+    CHECK(batch.has_value());
+    std::vector<PostBso> pending{PostBso{.id = "pending", .payload = "pending"}};
+    CHECK(writer->append_to_batch(1, "bookmarks", *batch, pending).has_value());
+
+    CHECK(writer->delete_storage(1).has_value());
+    auto committed = writer->commit_batch(1, "bookmarks", batch->id);
+    CHECK(!committed.has_value());
+    CHECK(writer->commit().has_value());
+  }
+}
+
+SYNC_TEST(sqlite_db, index_sort_ignores_a_timestamp_offset) {
+  TempDb fixture;
+  auto writer = fixture.db.open_session();
+  begin_write(*writer);
+  std::vector<PostBso> bsos{
+      PostBso{.id = "a", .sortindex = 3, .payload = "a"},
+      PostBso{.id = "b", .sortindex = 2, .payload = "b"},
+  };
+  CHECK(writer->post_bsos(1, "bookmarks", bsos).has_value());
+  CHECK(writer->commit().has_value());
+
+  auto reader = fixture.db.open_session();
+  begin_read(*reader);
+  GetBsosParams params{.user_id = 1, .collection = "bookmarks"};
+  params.sort = Sorting::Index;
+  params.limit = 1;
+  params.offset = Offset{.timestamp = SyncTimestamp::from_milliseconds(1234567890000ULL), .offset = 0};
+  auto page = reader->get_bso_ids(params);
+  CHECK(page.has_value());
+  CHECK_EQ(page->items.size(), std::size_t{1});
+}
+
+SYNC_TEST(sqlite_db, quota_bookkeeping_survives_tracking_being_disabled) {
+  const std::string path = unique_path();
+  {
+    SqliteStorageDb db(path, QuotaConfig{.enabled = true, .enforced = false, .limit = 1000000});
+    CHECK(db.initialize().has_value());
+    auto session = db.open_session();
+    begin_write(*session);
+    CHECK(session->put_bso(make_bso(1, "a", "12345")).has_value());
+    CHECK(session->commit().has_value());
+  }
+  {
+    SqliteStorageDb db(path, QuotaConfig{.enabled = false, .enforced = false, .limit = 1000000});
+    auto session = db.open_session();
+    begin_write(*session);
+    CHECK(session->put_bso(make_bso(1, "b", "x")).has_value());
+    auto usage = session->get_quota_usage(1);
+    CHECK(usage.has_value());
+    // The recorded totals must not be reset by a write made while tracking is off.
+    CHECK_EQ(usage->total_bytes, std::uint64_t{5});
+    CHECK_EQ(usage->count, 1);
+    CHECK(session->commit().has_value());
+  }
+  for (const auto &suffix : {"", "-wal", "-shm"}) {
+    std::error_code error;
+    std::filesystem::remove(path + suffix, error);
+  }
 }

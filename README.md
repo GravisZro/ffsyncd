@@ -214,10 +214,11 @@ detaches from the terminal. The file uses simple `key = value` lines and
 environment variables.
 
 The listening socket is created before the process detaches, so bind and
-configuration errors are reported to the terminal. Standard input, output and
-error are redirected to `/dev/null` after daemonizing; use the front-end web
-server or a service manager for logging. The daemon keeps its working
-directory, so use absolute paths for the socket and database files.
+configuration errors are reported to the terminal and the exit status reflects
+whether the daemon started. Standard input, output and error are redirected to
+`/dev/null` after daemonizing; use the front-end web server or a service manager
+for logging. The daemon changes its working directory to `/`, so socket and
+database paths must be absolute.
 
 ## Configuration
 
@@ -301,7 +302,9 @@ timeout are enabled; schemas are created at startup.
 - `master_secret` must be stable: changing it invalidates all issued HAWK
   tokens (clients recover by requesting a new token). Keep the configuration
   file mode `0600` (or `0640` with a restricted service group) because it
-  contains the secret.
+  contains the secret. The packaged `ffsyncd-configure` writes it as
+  `root:ffsyncd 0640`, so only the service account (not the web server) can
+  read it.
 
 ## Current limitations
 

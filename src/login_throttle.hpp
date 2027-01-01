@@ -27,6 +27,10 @@ public:
   static constexpr std::chrono::seconds kBaseCooldown{30};
   static constexpr std::chrono::seconds kMaxCooldown{3600};
   static constexpr std::chrono::hours kEntryLifetime{24};
+  // Start pruning once the table reaches this size, and never let it grow past
+  // kMaxEntries (entries that are not blocking anyone are dropped first).
+  static constexpr std::size_t kPruneThreshold = 1024;
+  static constexpr std::size_t kMaxEntries = 65536;
 
   [[nodiscard]] Decision check(std::string_view ip, TimePoint now) const;
   void record_failure(std::string_view ip, TimePoint now);
@@ -42,10 +46,10 @@ private:
   [[nodiscard]] static std::string key_for(std::string_view ip);
   [[nodiscard]] static std::chrono::seconds cooldown_for(std::size_t failures);
   [[nodiscard]] static std::chrono::seconds seconds_until(TimePoint now, TimePoint until);
-  void prune(TimePoint now);
+  void prune(TimePoint now) const;
 
   mutable std::mutex m_mutex;
-  std::unordered_map<std::string, Entry> m_entries;
+  mutable std::unordered_map<std::string, Entry> m_entries;
 };
 
 } // namespace ffsync

@@ -90,12 +90,15 @@ pam_service = syncserver
 EOF
 
 if [ "$(id -u)" -eq 0 ]; then
-    if getent group www-data >/dev/null 2>&1; then
-        chown root:www-data "$tmp"
+    # Keep the master secret out of reach of the web-server account: the service
+    # user's own group (created by the package) is the only group that can read it.
+    if getent group ffsyncd >/dev/null 2>&1; then
+        chown root:ffsyncd "$tmp"
+        chmod 0640 "$tmp"
     else
         chown root:root "$tmp"
+        chmod 0600 "$tmp"
     fi
-    chmod 0640 "$tmp"
 else
     chmod 0600 "$tmp"
 fi

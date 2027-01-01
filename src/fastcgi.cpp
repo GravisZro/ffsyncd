@@ -12,9 +12,11 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cstring>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 
 #include "errors.hpp"
 
@@ -25,6 +27,8 @@ static constexpr std::size_t kRecordHeaderSize = 8;
 static constexpr std::uint8_t kVersion = 1;
 static constexpr std::uint16_t kResponderRole = 1;
 static constexpr std::uint8_t kKeepConnectionFlag = 1;
+static constexpr std::uint8_t kRequestComplete = 0;
+static constexpr std::uint8_t kUnknownRole = 3;
 
 static std::string to_lower(std::string_view text) {
   std::string out(text);
@@ -113,9 +117,10 @@ static void send_records(int fd, std::uint16_t request_id, std::string_view payl
   write_all(fd, encode_record(RecordType::Stdout, request_id, {}));
 }
 
-static void send_end_request(int fd, std::uint16_t request_id) {
+static void send_end_request(int fd, std::uint16_t request_id, std::uint8_t protocol_status = kRequestComplete) {
   std::string body(8, '\0');
-  // applicationStatus = 0, protocolStatus = request complete, reserved.
+  // applicationStatus = 0, protocolStatus = request complete / unknown role, reserved.
+  body[4] = static_cast<char>(protocol_status);
   write_all(fd, encode_record(RecordType::EndRequest, request_id, body));
 }
 
@@ -343,28 +348,48 @@ std::expected<void, std::string> Server::bind() {
     return std::unexpected(std::string("socket: ") + std::strerror(errno));
   }
 
+  // Bind to a temporary name and rename() it into place. The final path never
+  // exists with wider permissions, and there is no window in which it is absent
+  // (which the old unlink()+bind() sequence left open to local attackers).
+  std::string bind_path = m_options.socket_path;
+  const std::string suffix = ".tmp." + std::to_string(static_cast<long>(::getpid()));
+  const bool use_temporary = bind_path.size() + suffix.size() < sizeof(sockaddr_un::sun_path);
+  if (use_temporary) {
+    bind_path += suffix;
+  } else {
+    // Too long for the temporary suffix; fall back to removing a stale socket.
+    ::unlink(bind_path.c_str());
+  }
+
   sockaddr_un address{};
   address.sun_family = AF_UNIX;
-  std::memcpy(address.sun_path, m_options.socket_path.c_str(), m_options.socket_path.size() + 1);
+  std::memcpy(address.sun_path, bind_path.c_str(), bind_path.size() + 1);
 
-  // A stale socket from a previous run must be removed before bind().
-  ::unlink(m_options.socket_path.c_str());
-
-  if (::bind(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0) {
+  // Create the socket with its final permissions so there is no chmod() window.
+  const mode_t previous_umask = ::umask(static_cast<mode_t>(0777 & ~m_options.socket_mode));
+  const int bind_result = ::bind(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address));
+  ::umask(previous_umask);
+  if (bind_result < 0) {
     const std::string message = std::string("bind: ") + std::strerror(errno);
     ::close(fd);
     return std::unexpected(message);
   }
-  if (::chmod(m_options.socket_path.c_str(), static_cast<mode_t>(m_options.socket_mode)) < 0) {
+  if (::chmod(bind_path.c_str(), static_cast<mode_t>(m_options.socket_mode)) < 0) {
     const std::string message = std::string("chmod: ") + std::strerror(errno);
     ::close(fd);
-    ::unlink(m_options.socket_path.c_str());
+    ::unlink(bind_path.c_str());
     return std::unexpected(message);
   }
   if (::listen(fd, m_options.listen_backlog) < 0) {
     const std::string message = std::string("listen: ") + std::strerror(errno);
     ::close(fd);
-    ::unlink(m_options.socket_path.c_str());
+    ::unlink(bind_path.c_str());
+    return std::unexpected(message);
+  }
+  if (use_temporary && ::rename(bind_path.c_str(), m_options.socket_path.c_str()) < 0) {
+    const std::string message = std::string("rename: ") + std::strerror(errno);
+    ::close(fd);
+    ::unlink(bind_path.c_str());
     return std::unexpected(message);
   }
 
@@ -384,6 +409,7 @@ void Server::serve() {
     m_stopping = false;
   }
   const std::size_t workers = m_options.worker_threads == 0 ? 1 : m_options.worker_threads;
+  const std::size_t max_queue = std::max<std::size_t>(workers * 8, 16);
   m_workers.reserve(workers);
   for (std::size_t i = 0; i < workers; ++i) {
     m_workers.emplace_back([this] { worker_loop(); });
@@ -413,12 +439,21 @@ void Server::serve() {
 
     const int accepted = ::accept(listen_fd, nullptr, nullptr);
     if (accepted < 0) {
+      if (errno == EINTR || errno == ECONNABORTED || errno == EPROTO) {
+        continue;
+      }
+      // Descriptor or memory exhaustion: back off instead of spinning at 100% CPU
+      // (poll() keeps the listener readable while the backlog is full).
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
       continue;
     }
 
     Connection connection{.fd = accepted};
     {
-      std::lock_guard lock(m_mutex);
+      std::unique_lock lock(m_mutex);
+      // Apply backpressure: stop accepting while the queue is full so a
+      // connection flood cannot grow it without bound.
+      m_space.wait(lock, [this, max_queue] { return m_stopping || m_queue.size() < max_queue; });
       if (m_stopping) {
         ::close(accepted);
         break;
@@ -433,6 +468,7 @@ void Server::serve() {
     m_stopping = true;
   }
   m_condition.notify_all();
+  m_space.notify_all();
   for (auto &worker : m_workers) {
     worker.request_stop();
   }
@@ -456,6 +492,7 @@ void Server::shutdown() {
     m_stopping = true;
   }
   m_condition.notify_all();
+  m_space.notify_all();
 
   const int fd = m_listen_fd.exchange(-1);
   if (fd >= 0) {
@@ -476,6 +513,7 @@ bool Server::dequeue(Connection &connection) {
   }
   connection = std::move(m_queue.front());
   m_queue.pop_front();
+  m_space.notify_one();
   return true;
 }
 
@@ -532,7 +570,7 @@ void Server::handle_connection(Connection connection) {
         have_begin = true;
         if (((static_cast<unsigned char>(content[0]) << 8U) | static_cast<unsigned char>(content[1])) !=
             kResponderRole) {
-          send_end_request(connection.fd, request_id);
+          send_end_request(connection.fd, request_id, kUnknownRole);
           ::close(connection.fd);
           return;
         }

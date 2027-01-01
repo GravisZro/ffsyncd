@@ -276,11 +276,45 @@ static std::expected<std::string, ApiError> content_type(const http::Request &re
   return value;
 }
 
+// True when the Accept header lists application/newlines as a media type.
+static bool accepts_newlines(const http::Request &request) {
+  const auto header = request.header("accept");
+  if (!header.has_value()) {
+    return false;
+  }
+  const std::string_view text = *header;
+  std::size_t position = 0;
+  while (position <= text.size()) {
+    const auto comma = text.find(',', position);
+    std::string_view item =
+        comma == std::string_view::npos ? text.substr(position) : text.substr(position, comma - position);
+    const auto semicolon = item.find(';');
+    if (semicolon != std::string_view::npos) {
+      item = item.substr(0, semicolon);
+    }
+    while (!item.empty() && (item.front() == ' ' || item.front() == '\t')) {
+      item.remove_prefix(1);
+    }
+    while (!item.empty() && (item.back() == ' ' || item.back() == '\t')) {
+      item.remove_suffix(1);
+    }
+    if (item == "application/newlines") {
+      return true;
+    }
+    if (comma == std::string_view::npos) {
+      break;
+    }
+    position = comma + 1;
+  }
+  return false;
+}
+
 struct HandlersParsedBso {
   std::string id;
   std::optional<std::int32_t> sortindex;
   std::optional<std::string> payload;
   std::optional<std::uint32_t> ttl;
+  std::optional<std::string> collection;
 };
 
 static std::expected<HandlersParsedBso, std::string> parse_bso_object(const nlohmann::json &value, bool require_id) {
@@ -313,9 +347,20 @@ static std::expected<HandlersParsedBso, std::string> parse_bso_object(const nloh
     if (!value["sortindex"].is_number_integer()) {
       return std::unexpected("invalid json");
     }
-    const auto sortindex = value["sortindex"].get<std::int64_t>();
-    if (sortindex < kMinSortindex || sortindex > kMaxSortindex) {
-      return std::unexpected("invalid bso: invalid sortindex");
+    // Check the range on the original value: converting a large unsigned number
+    // to int64 wraps around (e.g. 2^64-1 becomes -1).
+    std::int64_t sortindex = 0;
+    if (value["sortindex"].is_number_unsigned()) {
+      const auto magnitude = value["sortindex"].get<std::uint64_t>();
+      if (magnitude > static_cast<std::uint64_t>(kMaxSortindex)) {
+        return std::unexpected("invalid bso: invalid sortindex");
+      }
+      sortindex = static_cast<std::int64_t>(magnitude);
+    } else {
+      sortindex = value["sortindex"].get<std::int64_t>();
+      if (sortindex < kMinSortindex || sortindex > kMaxSortindex) {
+        return std::unexpected("invalid bso: invalid sortindex");
+      }
     }
     bso.sortindex = static_cast<std::int32_t>(sortindex);
   }
@@ -329,11 +374,26 @@ static std::expected<HandlersParsedBso, std::string> parse_bso_object(const nloh
     if (!value["ttl"].is_number_unsigned() && !value["ttl"].is_number_integer()) {
       return std::unexpected("invalid json");
     }
-    const auto ttl = value["ttl"].get<std::int64_t>();
-    if (ttl < 0 || ttl > static_cast<std::int64_t>(kMaxTtl)) {
-      return std::unexpected("invalid bso: invalid ttl");
+    std::int64_t ttl = 0;
+    if (value["ttl"].is_number_unsigned()) {
+      const auto magnitude = value["ttl"].get<std::uint64_t>();
+      if (magnitude > static_cast<std::uint64_t>(kMaxTtl)) {
+        return std::unexpected("invalid bso: invalid ttl");
+      }
+      ttl = static_cast<std::int64_t>(magnitude);
+    } else {
+      ttl = value["ttl"].get<std::int64_t>();
+      if (ttl < 0 || ttl > static_cast<std::int64_t>(kMaxTtl)) {
+        return std::unexpected("invalid bso: invalid ttl");
+      }
     }
     bso.ttl = static_cast<std::uint32_t>(ttl);
+  }
+  if (value.contains("collection") && !value["collection"].is_null()) {
+    if (!value["collection"].is_string()) {
+      return std::unexpected("invalid json");
+    }
+    bso.collection = value["collection"].get<std::string>();
   }
   return bso;
 }
@@ -376,26 +436,24 @@ static std::expected<HandlersParsedBodies, ApiError> parse_collection_bodies(con
   std::vector<nlohmann::json> documents;
   if (*type == "application/newlines") {
     std::string_view body = request.body;
-    if (!body.empty() && body.back() == '\n') {
-      body.remove_suffix(1);
-    }
     std::size_t position = 0;
-    while (position <= body.size()) {
+    while (position < body.size()) {
       const auto newline = body.find('\n', position);
       std::string_view line =
           newline == std::string_view::npos ? body.substr(position) : body.substr(position, newline - position);
+      position = newline == std::string_view::npos ? body.size() : newline + 1;
       if (!line.empty() && line.back() == '\r') {
         line.remove_suffix(1);
+      }
+      if (line.empty()) {
+        // Blank lines carry no record (and an empty body means "no records").
+        continue;
       }
       const auto document = nlohmann::json::parse(line, nullptr, false);
       if (document.is_discarded()) {
         return std::unexpected(ApiError::validation("Invalid JSON in request body"));
       }
       documents.push_back(document);
-      if (newline == std::string_view::npos) {
-        break;
-      }
-      position = newline + 1;
     }
   } else {
     const auto document = nlohmann::json::parse(request.body, nullptr, false);
@@ -561,7 +619,8 @@ std::expected<UserIdentity, ApiError> Application::authenticate(const http::Requ
       resource += "?" + request.query;
     }
     auto payload = hawk::authenticate(*header, request.method_text, host_without_port(*host_header), *port, resource,
-                                      m_settings.master_secret, now_seconds(), kHawkLeewaySeconds, &m_nonce_cache);
+                                      m_settings.master_secret, now_seconds(), kHawkLeewaySeconds, &m_nonce_cache,
+                                      request.header("content-type").value_or(""), request.body);
     if (!payload.has_value()) {
       return std::unexpected(payload.error());
     }
@@ -941,8 +1000,7 @@ http::Response Application::get_collection(const http::Request &request, std::ui
                       }
                     }
 
-                    const bool newlines = request.header("accept").has_value() &&
-                                          request.header("accept")->find("application/newlines") != std::string::npos;
+                    const bool newlines = accepts_newlines(request);
 
                     http::Response response;
                     if (newlines) {
@@ -999,11 +1057,6 @@ http::Response Application::post_collection(const http::Request &request, std::u
     }
   }
 
-  auto bodies = parse_collection_bodies(request, m_settings.limits);
-  if (!bodies.has_value()) {
-    return error_response(bodies.error());
-  }
-
   std::optional<std::string> batch_id;
   bool commit = false;
   const auto batch_param = request.query_param("batch");
@@ -1019,12 +1072,27 @@ http::Response Application::post_collection(const http::Request &request, std::u
       commit = true;
     }
     const std::string value = *batch_param;
-    if (!value.empty() && to_lower(value) != "true") {
+    if (value.empty()) {
+      return error_response(ApiError::validation("Invalid batch ID: \"\""));
+    }
+    if (to_lower(value) != "true") {
       if (!valid_batch_id(value)) {
         return error_response(ApiError::validation("Invalid batch ID: \"" + value + "\""));
       }
       batch_id = value;
     }
+  }
+
+  // A commit applies the accumulated batch; the request body carries no records.
+  const bool is_commit = commit && batch_id.has_value();
+
+  HandlersParsedBodies bodies;
+  if (!is_commit) {
+    auto parsed = parse_collection_bodies(request, m_settings.limits);
+    if (!parsed.has_value()) {
+      return error_response(parsed.error());
+    }
+    bodies = std::move(*parsed);
   }
 
   auto precondition = parse_precondition(request);
@@ -1033,7 +1101,7 @@ http::Response Application::post_collection(const http::Request &request, std::u
   }
 
   std::vector<std::string> success_ids;
-  for (const auto &bso : bodies->valid) {
+  for (const auto &bso : bodies.valid) {
     success_ids.push_back(bso.id);
   }
 
@@ -1042,18 +1110,18 @@ http::Response Application::post_collection(const http::Request &request, std::u
                     // `?batch=true&commit=true` (no batch id) is an optimisation for a
                     // plain POST and falls through to the normal path below.
                     if (batch_param.has_value() && !(!batch_id.has_value() && commit)) {
-                      return post_collection_batch(session, user_id, collection, bodies->valid, bodies->invalid,
+                      return post_collection_batch(session, user_id, collection, bodies.valid, bodies.invalid,
                                                    batch_id, commit);
                     }
 
-                    auto modified = session.post_bsos(user_id, collection, bodies->valid);
+                    auto modified = session.post_bsos(user_id, collection, bodies.valid);
                     if (!modified.has_value()) {
                       return db_error(modified.error());
                     }
                     nlohmann::json response_body{
                         {"modified", timestamp_json(*modified)},
                         {"success", success_ids},
-                        {"failed", bodies->invalid},
+                        {"failed", bodies.invalid},
                     };
                     auto response = http::Response::json(200, response_body);
                     response.set_header("X-Last-Modified", modified->as_header());
@@ -1131,20 +1199,6 @@ Application::post_collection_batch(DbSession &session, std::uint64_t user_id, co
   auto modified = session.commit_batch(user_id, collection, batch.id);
   if (!modified.has_value()) {
     return db_error(modified.error());
-  }
-
-  if (!valid.empty()) {
-    auto posted = session.post_bsos(user_id, collection, valid);
-    if (!posted.has_value()) {
-      if (posted.error().is_conflict() || posted.error().is_quota()) {
-        return db_error(posted.error());
-      }
-      for (const auto &id : ids) {
-        failed.emplace(id, "db error");
-      }
-    } else {
-      success = ids;
-    }
   }
 
   nlohmann::json body{
@@ -1226,6 +1280,12 @@ http::Response Application::put_bso(const http::Request &request, std::uint64_t 
   auto body = parse_single_bso(request, m_settings.limits);
   if (!body.has_value()) {
     return error_response(body.error());
+  }
+  if (!body->id.empty() && body->id != bso) {
+    return error_response(ApiError::validation("conflicts with payload"));
+  }
+  if (body->collection.has_value() && *body->collection != collection) {
+    return error_response(ApiError::validation("conflicts with payload"));
   }
   auto precondition = parse_precondition(request);
   if (!precondition.has_value()) {

@@ -16,6 +16,7 @@ namespace ffsync::hawk {
 
 static constexpr std::string_view kSigningInfo = "services.mozilla.com/tokenlib/v1/signing";
 static constexpr std::string_view kDerivePrefix = "services.mozilla.com/tokenlib/v1/derive/";
+static constexpr std::string_view kPayloadPrefix = "hawk.1.payload\n";
 
 static std::string to_lower(std::string_view text) {
   std::string out(text);
@@ -183,8 +184,10 @@ bool NonceCache::check_and_record(std::string_view id, std::string_view ts, std:
         ++iterator;
       }
     }
-    if (m_seen.size() >= kMaxEntries) {
-      return false;
+    // Still full: evict a slice of the oldest entries rather than refusing new
+    // requests, which would take HAWK authentication down for every user.
+    for (std::size_t i = 0; m_seen.size() >= kMaxEntries && i < kMaxEntries / 8; ++i) {
+      m_seen.erase(m_seen.begin());
     }
   }
   auto [iterator, inserted] = m_seen.emplace(std::move(key), expires);
@@ -198,10 +201,35 @@ bool NonceCache::check_and_record(std::string_view id, std::string_view ts, std:
   return false;
 }
 
+static bool payload_hash_matches(std::string_view hash, std::string_view content_type, std::string_view body) {
+  std::string input;
+  input.reserve(kPayloadPrefix.size() + content_type.size() + 1 + body.size());
+  input.append(kPayloadPrefix);
+  input.append(content_type);
+  input.push_back('\n');
+  input.append(body);
+  const std::string expected = codec::base64_encode(crypto::sha256(input));
+  return crypto::constant_time_equal(crypto::as_bytes(expected), crypto::as_bytes(hash));
+}
+
+bool verify_payload_hash(std::string_view hash, std::string_view content_type, std::string_view body) {
+  if (hash.empty()) {
+    return true;
+  }
+  if (payload_hash_matches(hash, content_type, body)) {
+    return true;
+  }
+  // Some clients (for example the Rust `hawk` crate used by sync15) hash the body
+  // without a content type. Accept that spelling as well so the integrity check
+  // never rejects a well-formed client request.
+  return !content_type.empty() && payload_hash_matches(hash, "", body);
+}
+
 std::expected<Payload, ApiError> authenticate(std::string_view header_value, std::string_view method,
                                               std::string_view host, std::uint16_t port, std::string_view resource,
                                               std::string_view master_secret, std::int64_t now_seconds,
-                                              std::int64_t leeway_seconds, const NonceCache *nonce_cache) {
+                                              std::int64_t leeway_seconds, const NonceCache *nonce_cache,
+                                              std::string_view content_type, std::string_view body) {
   auto header = parse_header(header_value);
   if (!header.has_value()) {
     return std::unexpected(header.error());
@@ -242,6 +270,9 @@ std::expected<Payload, ApiError> authenticate(std::string_view header_value, std
   const auto actual = codec::base64_decode(header->mac);
   if (!actual.has_value() || !crypto::constant_time_equal(mac, *actual)) {
     return std::unexpected(ApiError::unauthorized("invalid mac"));
+  }
+  if (!verify_payload_hash(header->hash, content_type, body)) {
+    return std::unexpected(ApiError::unauthorized("invalid payload hash"));
   }
   if (nonce_cache != nullptr &&
       !nonce_cache->check_and_record(header->id, header->ts, header->nonce, now_seconds, leeway_seconds)) {

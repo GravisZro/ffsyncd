@@ -429,6 +429,77 @@ SYNC_TEST(fxa, oauth_destroy_alias) {
   CHECK_EQ(profile->status, 401);
 }
 
+SYNC_TEST(fxa, malformed_field_types_are_rejected) {
+  Fixture fixture;
+  // A non-string username takes the same path as an invalid username: 401, not 500.
+  auto response = fixture.service->handle(
+      request(http::Method::Post, "/fxa/cli-login", R"({"username":5,"password":"hunter2"})"), {"fxa", "cli-login"});
+  CHECK(response.has_value());
+  CHECK_EQ(response->status, 401);
+
+  auto token = fixture.service->handle(
+      request(http::Method::Post, "/v1/oauth/token", R"({"grant_type":5,"code":"x"})"), {"v1", "oauth", "token"});
+  CHECK(token.has_value());
+  CHECK_EQ(token->status, 400);
+}
+
+SYNC_TEST(fxa, device_registration_uses_the_client_id) {
+  Fixture fixture;
+  const auto login_body = nlohmann::json::parse(login(fixture, "verifier"));
+  const std::string id = session_id(login_body["session_token"]);
+
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    auto registration = request(
+        http::Method::Post, "/v1/account/device",
+        nlohmann::json{{"id", "client-device"}, {"name", "browser"}, {"type", "desktop"}}.dump());
+    registration.headers.emplace_back("authorization", "Bearer fxs_" + id);
+    auto response = fixture.service->handle(registration, {"v1", "account", "device"});
+    CHECK(response.has_value());
+    CHECK_EQ(response->status, 200);
+    CHECK_EQ(nlohmann::json::parse(response->body)["id"], "client-device");
+  }
+
+  auto list = request(http::Method::Get, "/v1/account/devices");
+  list.headers.emplace_back("authorization", "Bearer fxs_" + id);
+  auto listed = fixture.service->handle(list, {"v1", "account", "devices"});
+  CHECK(listed.has_value());
+  CHECK_EQ(nlohmann::json::parse(listed->body).size(), std::size_t{1});
+}
+
+SYNC_TEST(fxa, invalid_keys_jwk_does_not_consume_the_code) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto challenge = codec::base64url_encode_nopad(crypto::sha256(verifier));
+
+  auto login_response =
+      fixture.service->handle(request(http::Method::Post, "/fxa/login", form_body(challenge, "not-base64!")),
+                              {"fxa", "login"});
+  CHECK(login_response.has_value());
+  CHECK_EQ(login_response->status, 200);
+  const std::string code = nlohmann::json::parse(login_response->body)["code"];
+
+  const auto exchange = [&]() {
+    return fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                           nlohmann::json{{"grant_type", "authorization_code"},
+                                                          {"code", code},
+                                                          {"client_id", "5882386c6d801776"},
+                                                          {"code_verifier", verifier}}
+                                               .dump()),
+                                   {"v1", "oauth", "token"});
+  };
+
+  auto rejected = exchange();
+  CHECK(rejected.has_value());
+  CHECK_EQ(rejected->status, 400);
+  CHECK_EQ(nlohmann::json::parse(rejected->body)["message"], "Invalid keys_jwk");
+
+  // The code must still be redeemable (it was not marked used).
+  auto retried = exchange();
+  CHECK(retried.has_value());
+  CHECK_EQ(retried->status, 400);
+  CHECK_EQ(nlohmann::json::parse(retried->body)["message"], "Invalid keys_jwk");
+}
+
 SYNC_TEST(fxa, account_status) {
   Fixture fixture;
   const auto login_body = nlohmann::json::parse(login(fixture, "verifier"));

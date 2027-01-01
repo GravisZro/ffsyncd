@@ -151,25 +151,35 @@ static std::expected<crypto::Bytes, std::string> aes_gcm_encrypt(std::span<const
     return std::unexpected("AES-GCM setup failed");
   }
 
-  int written = 0;
+  int aad_written = 0;
   if (!aad.empty() &&
-      EVP_EncryptUpdate(context.get(), nullptr, &written, reinterpret_cast<const unsigned char *>(aad.data()),
+      EVP_EncryptUpdate(context.get(), nullptr, &aad_written, reinterpret_cast<const unsigned char *>(aad.data()),
                         static_cast<int>(aad.size())) != 1) {
     return std::unexpected("AES-GCM AAD failed");
   }
 
-  crypto::Bytes ciphertext(plaintext.size());
-  if (!plaintext.empty() && EVP_EncryptUpdate(context.get(), reinterpret_cast<unsigned char *>(ciphertext.data()),
-                                              &written, reinterpret_cast<const unsigned char *>(plaintext.data()),
-                                              static_cast<int>(plaintext.size())) != 1) {
-    return std::unexpected("AES-GCM encrypt failed");
+  crypto::Bytes ciphertext;
+  ciphertext.reserve(plaintext.size() + EVP_MAX_BLOCK_LENGTH);
+  if (!plaintext.empty()) {
+    ciphertext.resize(plaintext.size());
+    int written = 0;
+    if (EVP_EncryptUpdate(context.get(), reinterpret_cast<unsigned char *>(ciphertext.data()), &written,
+                          reinterpret_cast<const unsigned char *>(plaintext.data()),
+                          static_cast<int>(plaintext.size())) != 1) {
+      return std::unexpected("AES-GCM encrypt failed");
+    }
+    ciphertext.resize(static_cast<std::size_t>(written));
   }
+  // The final block is staged separately: writing it past the end of `ciphertext`
+  // would overflow the buffer for any block cipher (AES-GCM emits no bytes here).
+  std::array<unsigned char, EVP_MAX_BLOCK_LENGTH> tail{};
   int final_written = 0;
-  if (EVP_EncryptFinal_ex(context.get(), reinterpret_cast<unsigned char *>(ciphertext.data()) + written,
-                          &final_written) != 1) {
+  if (EVP_EncryptFinal_ex(context.get(), tail.data(), &final_written) != 1) {
     return std::unexpected("AES-GCM final failed");
   }
-  ciphertext.resize(static_cast<std::size_t>(written + final_written));
+  for (int i = 0; i < final_written; ++i) {
+    ciphertext.push_back(static_cast<std::byte>(tail[static_cast<std::size_t>(i)]));
+  }
 
   tag.resize(kTagLength);
   if (EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_GCM_GET_TAG, static_cast<int>(tag.size()), tag.data()) != 1) {
@@ -188,28 +198,34 @@ aes_gcm_decrypt(std::span<const std::byte> key, std::span<const std::byte> iv, s
                          reinterpret_cast<const unsigned char *>(iv.data())) != 1) {
     return std::unexpected("AES-GCM setup failed");
   }
-  int written = 0;
+  int aad_written = 0;
   if (!aad.empty() &&
-      EVP_DecryptUpdate(context.get(), nullptr, &written, reinterpret_cast<const unsigned char *>(aad.data()),
+      EVP_DecryptUpdate(context.get(), nullptr, &aad_written, reinterpret_cast<const unsigned char *>(aad.data()),
                         static_cast<int>(aad.size())) != 1) {
     return std::unexpected("AES-GCM AAD failed");
   }
-  std::string plaintext(ciphertext.size(), '\0');
-  if (!ciphertext.empty() && EVP_DecryptUpdate(context.get(), reinterpret_cast<unsigned char *>(plaintext.data()),
-                                               &written, reinterpret_cast<const unsigned char *>(ciphertext.data()),
-                                               static_cast<int>(ciphertext.size())) != 1) {
-    return std::unexpected("AES-GCM decrypt failed");
+  std::string plaintext;
+  plaintext.reserve(ciphertext.size() + EVP_MAX_BLOCK_LENGTH);
+  if (!ciphertext.empty()) {
+    plaintext.resize(ciphertext.size());
+    int written = 0;
+    if (EVP_DecryptUpdate(context.get(), reinterpret_cast<unsigned char *>(plaintext.data()), &written,
+                          reinterpret_cast<const unsigned char *>(ciphertext.data()),
+                          static_cast<int>(ciphertext.size())) != 1) {
+      return std::unexpected("AES-GCM decrypt failed");
+    }
+    plaintext.resize(static_cast<std::size_t>(written));
   }
   if (EVP_CIPHER_CTX_ctrl(context.get(), EVP_CTRL_GCM_SET_TAG, static_cast<int>(tag.size()),
                           const_cast<std::byte *>(tag.data())) != 1) {
     return std::unexpected("AES-GCM tag failed");
   }
+  std::array<unsigned char, EVP_MAX_BLOCK_LENGTH> tail{};
   int final_written = 0;
-  if (EVP_DecryptFinal_ex(context.get(), reinterpret_cast<unsigned char *>(plaintext.data()) + written,
-                          &final_written) != 1) {
+  if (EVP_DecryptFinal_ex(context.get(), tail.data(), &final_written) != 1) {
     return std::unexpected("JWE authentication failed");
   }
-  plaintext.resize(static_cast<std::size_t>(written + final_written));
+  plaintext.append(reinterpret_cast<const char *>(tail.data()), static_cast<std::size_t>(final_written));
   return plaintext;
 }
 

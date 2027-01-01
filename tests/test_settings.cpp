@@ -161,3 +161,32 @@ SYNC_TEST(settings, config_file_rejects_out_of_range_values) {
     CHECK(!Settings::from_config_file(config.path()).has_value());
   }
 }
+
+SYNC_TEST(settings, config_file_rejects_unsafe_values) {
+  {
+    // 0-2 are stdio, not a listening socket.
+    TempConfig config("master_secret = secret\nfastcgi_listen_fd = 0\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+  {
+    TempConfig config("master_secret = secret\ntoken_duration = 0\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+  {
+    TempConfig config("master_secret = secret\ntoken_duration = 999999999999\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+  {
+    // The daemon chdir()s to /, so relative paths would resolve against it.
+    TempConfig config("master_secret = secret\nffsync_database_url = relative.sqlite\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+  {
+    TempConfig config("master_secret = secret\nfxa_database_url = relative.sqlite\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+  {
+    TempConfig config("master_secret = secret\nfastcgi_socket = relative.sock\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+}

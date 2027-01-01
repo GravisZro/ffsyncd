@@ -335,6 +335,60 @@ SYNC_TEST(fastcgi, server_keep_alive_handles_multiple_requests) {
   ::close(fd);
 }
 
+SYNC_TEST(fastcgi, unknown_role_is_reported) {
+  const auto socket_path = (std::filesystem::temp_directory_path() /
+                            ("ffsync-fastcgi-role-" + std::to_string(::getpid()) + ".sock"))
+                               .string();
+
+  fastcgi::ServerOptions options;
+  options.socket_path = socket_path;
+  options.worker_threads = 1;
+
+  fastcgi::Server server(options, [](const http::Request &) {
+    return http::Response::json(200, nlohmann::json::object());
+  });
+  CHECK(server.bind().has_value());
+  std::thread thread([&] { server.serve(); });
+  ServerGuard guard{server, thread};
+
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+  CHECK(fd >= 0);
+  sockaddr_un address{};
+  address.sun_family = AF_UNIX;
+  CHECK(socket_path.size() < sizeof(address.sun_path));
+  std::memcpy(address.sun_path, socket_path.c_str(), socket_path.size() + 1);
+  CHECK(::connect(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) == 0);
+
+  std::string begin(8, '\0');
+  begin[0] = 0;
+  begin[1] = 2; // FCGI_AUTHORIZER, not FCGI_RESPONDER
+  CHECK(send_all(fd, fastcgi::encode_record(fastcgi::RecordType::BeginRequest, 1, begin)));
+  ::shutdown(fd, SHUT_WR);
+  const std::string records = read_all(fd);
+  ::close(fd);
+
+  // Locate END_REQUEST and check protocolStatus == FCGI_UNKNOWN_ROLE (3).
+  std::size_t position = 0;
+  bool found = false;
+  while (position + 8 <= records.size()) {
+    const auto type = byte_at(records, position + 1);
+    const std::size_t length =
+        (static_cast<std::size_t>(byte_at(records, position + 4)) << 8U) | byte_at(records, position + 5);
+    const std::size_t padding = byte_at(records, position + 6);
+    position += 8;
+    if (position + length > records.size()) {
+      break;
+    }
+    if (type == static_cast<std::uint8_t>(fastcgi::RecordType::EndRequest)) {
+      found = true;
+      CHECK_EQ(byte_at(records, position + 4), std::uint8_t{3});
+      break;
+    }
+    position += length + padding;
+  }
+  CHECK(found);
+}
+
 SYNC_TEST(fastcgi, server_rejects_oversized_body) {
   const auto socket_path =
       (std::filesystem::temp_directory_path() / ("ffsync-fastcgi-large-" + std::to_string(::getpid()) + ".sock"))

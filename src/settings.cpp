@@ -18,6 +18,9 @@ namespace ffsync {
 
 static constexpr std::uint64_t kMaxFastcgiListenFd = 1000000;
 static constexpr std::size_t kMaxWorkerThreads = 256;
+// Ten years; anything longer is a configuration mistake and would overflow the
+// token expiry arithmetic.
+static constexpr std::uint64_t kMaxTokenDuration = 10ULL * 365 * 24 * 60 * 60;
 
 static std::expected<std::uint64_t, std::string> parse_unsigned(std::string_view name, std::string_view text) {
   std::uint64_t value = 0;
@@ -86,7 +89,8 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     if (!parsed.has_value()) {
       return parsed.error();
     }
-    if (*parsed > kMaxFastcgiListenFd) {
+    // 0-2 are stdin/stdout/stderr, never a listening socket.
+    if (*parsed < 3 || *parsed > kMaxFastcgiListenFd) {
       return "invalid value for " + std::string(key) + ": " + std::string(value);
     }
     settings.fastcgi_listen_fd = static_cast<int>(*parsed);
@@ -129,6 +133,9 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     auto parsed = parse_unsigned(key, value);
     if (!parsed.has_value()) {
       return parsed.error();
+    }
+    if (*parsed == 0 || *parsed > kMaxTokenDuration) {
+      return "invalid value for " + std::string(key) + ": " + std::string(value);
     }
     settings.token_duration = *parsed;
     return std::nullopt;
@@ -245,6 +252,19 @@ static std::optional<std::string> validate(Settings &settings) {
   }
   if (settings.pam_service.empty()) {
     return "pam_service must not be empty";
+  }
+  // The daemon changes to "/" when it detaches, so relative paths would resolve
+  // against the root directory (and an empty path makes SQLite use a temporary
+  // database that is discarded on exit).
+  const auto is_absolute = [](const std::string &path) { return !path.empty() && path.front() == '/'; };
+  if (!is_absolute(settings.ffsync_database_url)) {
+    return "ffsync_database_url must be an absolute path";
+  }
+  if (!is_absolute(settings.fxa_database_url)) {
+    return "fxa_database_url must be an absolute path";
+  }
+  if (settings.fastcgi_listen_fd < 0 && !is_absolute(settings.fastcgi_socket)) {
+    return "fastcgi_socket must be an absolute path";
   }
   return std::nullopt;
 }

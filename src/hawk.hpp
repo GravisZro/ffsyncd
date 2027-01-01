@@ -78,10 +78,17 @@ private:
   mutable std::unordered_map<std::string, std::int64_t> m_seen;
 };
 
+// Verify the HAWK payload hash (`hash=` header parameter) against the raw request
+// body and Content-Type header value. Returns true when no hash was supplied.
+[[nodiscard]] bool verify_payload_hash(std::string_view hash, std::string_view content_type,
+                                       std::string_view body);
+
 [[nodiscard]] std::expected<Payload, ApiError> authenticate(std::string_view header_value, std::string_view method,
                                                             std::string_view host, std::uint16_t port,
                                                             std::string_view resource, std::string_view master_secret,
                                                             std::int64_t now_seconds, std::int64_t leeway_seconds,
-                                                            const NonceCache *nonce_cache = nullptr);
+                                                            const NonceCache *nonce_cache = nullptr,
+                                                            std::string_view content_type = {},
+                                                            std::string_view body = {});
 
 } // namespace ffsync::hawk

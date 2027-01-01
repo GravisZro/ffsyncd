@@ -116,6 +116,7 @@ private:
 
   std::mutex m_mutex;
   std::condition_variable m_condition;
+  std::condition_variable m_space;
   std::deque<Connection> m_queue;
   bool m_stopping = false;
   std::vector<std::jthread> m_workers;

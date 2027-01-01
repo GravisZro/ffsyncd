@@ -490,6 +490,147 @@ SYNC_TEST(handlers, declared_batch_size_is_checked) {
   CHECK_EQ(body_json(response), 17);
 }
 
+SYNC_TEST(handlers, newlines_body_accepts_empty_and_blank_lines) {
+  AppFixture fixture;
+  auto empty_request = fixture.request(kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", {}, "",
+                                       "application/newlines");
+  empty_request.headers.emplace_back("content-type", "application/newlines");
+  auto empty = fixture.app->handle(empty_request);
+  CHECK_EQ(empty.status, 200);
+  CHECK_EQ(body_json(empty)["success"].size(), std::size_t{0});
+
+  auto blank = fixture.app->handle(fixture.request(kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", {},
+                                                   "{\"id\":\"a\",\"payload\":\"1\"}\n\n",
+                                                   "application/newlines"));
+  CHECK_EQ(blank.status, 200);
+  CHECK_EQ(body_json(blank)["success"].size(), std::size_t{1});
+}
+
+SYNC_TEST(handlers, commit_without_a_body_applies_the_batch) {
+  AppFixture fixture;
+  CHECK_EQ(fixture.app
+               ->handle(fixture.request(kAliceUid, http::Method::Put, "/1.5/1000/storage/bookmarks/seed", {},
+                                        R"({"payload":"seed"})"))
+               .status,
+           200);
+  auto created = fixture.app->handle(fixture.request(kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks",
+                                                     "batch=true", R"([{"id":"b1","payload":"one"}])"));
+  CHECK_EQ(created.status, 202);
+  const std::string batch = body_json(created)["batch"];
+
+  // A bodyless commit (no Content-Type at all) must still apply the batch.
+  auto commit = fixture.app->handle(fixture.request(kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks",
+                                                    "batch=" + batch + "&commit=true"));
+  CHECK_EQ(commit.status, 200);
+
+  auto listed = fixture.app->handle(fixture.request(kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks",
+                                                    "ids=b1"));
+  CHECK_EQ(body_json(listed).size(), std::size_t{1});
+}
+
+SYNC_TEST(handlers, empty_batch_parameter_is_rejected) {
+  AppFixture fixture;
+  auto response = fixture.app->handle(fixture.request(kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks",
+                                                      "batch=", R"([{"id":"a","payload":"1"}])"));
+  CHECK_EQ(response.status, 400);
+}
+
+SYNC_TEST(handlers, put_rejects_mismatched_id_and_collection) {
+  AppFixture fixture;
+  auto id_mismatch =
+      fixture.app->handle(fixture.request(kAliceUid, http::Method::Put, "/1.5/1000/storage/bookmarks/urlid", {},
+                                          R"({"id":"other","payload":"x"})"));
+  CHECK_EQ(id_mismatch.status, 400);
+
+  auto collection_mismatch =
+      fixture.app->handle(fixture.request(kAliceUid, http::Method::Put, "/1.5/1000/storage/bookmarks/urlid", {},
+                                          R"({"collection":"prefs","payload":"x"})"));
+  CHECK_EQ(collection_mismatch.status, 400);
+
+  auto matching = fixture.app->handle(
+      fixture.request(kAliceUid, http::Method::Put, "/1.5/1000/storage/bookmarks/urlid", {},
+                      R"({"id":"urlid","collection":"bookmarks","payload":"x"})"));
+  CHECK_EQ(matching.status, 200);
+}
+
+SYNC_TEST(handlers, out_of_range_numbers_are_rejected) {
+  AppFixture fixture;
+  auto big_sortindex = fixture.app->handle(fixture.request(kAliceUid, http::Method::Put,
+                                                           "/1.5/1000/storage/bookmarks/a", {},
+                                                           R"({"payload":"x","sortindex":18446744073709551615})"));
+  CHECK_EQ(big_sortindex.status, 400);
+
+  auto big_ttl = fixture.app->handle(fixture.request(kAliceUid, http::Method::Put,
+                                                     "/1.5/1000/storage/bookmarks/a", {},
+                                                     R"({"payload":"x","ttl":18446744073709551615})"));
+  CHECK_EQ(big_ttl.status, 400);
+
+  auto negative = fixture.app->handle(fixture.request(kAliceUid, http::Method::Put,
+                                                      "/1.5/1000/storage/bookmarks/a", {},
+                                                      R"({"payload":"x","sortindex":-5})"));
+  CHECK_EQ(negative.status, 200);
+}
+
+SYNC_TEST(handlers, accept_newlines_is_matched_by_media_type) {
+  AppFixture fixture;
+  CHECK_EQ(fixture.app
+               ->handle(fixture.request(kAliceUid, http::Method::Post, "/1.5/1000/storage/bookmarks", {},
+                                        R"([{"id":"a","payload":"1"}])"))
+               .status,
+           200);
+
+  auto json_request = fixture.request(kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks");
+  json_request.headers.emplace_back("accept", "text/x-application/newlines");
+  auto json_response = fixture.app->handle(json_request);
+  CHECK_EQ(json_response.status, 200);
+  CHECK_EQ(body_json(json_response).size(), std::size_t{1});
+
+  auto newlines_request = fixture.request(kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks");
+  newlines_request.headers.emplace_back("accept", "text/plain, application/newlines;q=0.9");
+  auto newlines_response = fixture.app->handle(newlines_request);
+  CHECK_EQ(newlines_response.status, 200);
+  CHECK(newlines_response.body.find("\"a\"") != std::string::npos);
+  CHECK_EQ(newlines_response.body.find('['), std::string::npos);
+}
+
+SYNC_TEST(handlers, hawk_payload_hash_is_verified) {
+  AppFixture fixture;
+  auto token =
+      hawk::make_token(hawk::MakeTokenPlaintext{.node = "http://localhost:8000",
+                                                .fxa_kid = "0000000000001-qqo",
+                                                .fxa_uid = "alice",
+                                                .hashed_device_id = "device",
+                                                .hashed_fxa_uid = "uid",
+                                                .expires = static_cast<std::uint64_t>(std::time(nullptr) + 3600),
+                                                .uid = static_cast<std::int64_t>(kAliceUid),
+                                                .tokenserver_origin = "rust"},
+                       fixture.settings.master_secret);
+  CHECK(token.has_value());
+
+  const std::string ts = std::to_string(std::time(nullptr));
+  const std::string resource = "/1.5/1000/storage/bookmarks/h1";
+  const std::string body = R"({"payload":"x"})";
+  const std::string content_type = "application/json";
+  const auto hash = codec::base64_encode(crypto::sha256("hawk.1.payload\n" + content_type + "\n" + body));
+
+  const auto header_for = [&](const std::string &hash_value, const std::string &nonce) {
+    const std::string normalized =
+        "hawk.1.header\n" + ts + "\n" + nonce + "\nPUT\n" + resource + "\nlocalhost\n8000\n" + hash_value + "\n\n";
+    const auto mac = crypto::hmac_sha256(token->derived_secret, normalized);
+    return "Hawk id=\"" + token->id + "\", mac=\"" + codec::base64_encode(mac) + "\", nonce=\"" + nonce +
+           "\", ts=\"" + ts + "\", hash=\"" + hash_value + "\"";
+  };
+
+  auto good = fixture.request(kAliceUid, http::Method::Put, resource, {}, body, content_type, false);
+  good.headers.emplace_back("authorization", header_for(hash, "nonce-good"));
+  CHECK_EQ(fixture.app->handle(good).status, 200);
+
+  auto bad = fixture.request(kAliceUid, http::Method::Put, resource, {}, body, content_type, false);
+  bad.headers.emplace_back("authorization",
+                           header_for("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "nonce-bad"));
+  CHECK_EQ(fixture.app->handle(bad).status, 401);
+}
+
 SYNC_TEST(handlers, fxa_login_to_storage_chain) {
   const std::string storage_path = unique_path("handlers-fxa-storage");
   const std::string fxa_path = unique_path("handlers-fxa-db");

@@ -51,6 +51,22 @@ SYNC_TEST(sync_timestamp, rfc3339_matches_reference_vectors) {
   CHECK(!SyncTimestamp::from_rfc3339("not a timestamp").has_value());
 }
 
+SYNC_TEST(sync_timestamp, rfc3339_rejects_impossible_values) {
+  CHECK(!SyncTimestamp::from_rfc3339("2024-02-31T00:00:00Z").has_value());
+  CHECK(!SyncTimestamp::from_rfc3339("2024-13-01T00:00:00Z").has_value());
+  CHECK(!SyncTimestamp::from_rfc3339("2024-01-01T00:00:00+99:99").has_value());
+  CHECK(!SyncTimestamp::from_rfc3339("2024-01-01T00:00:00+01:99").has_value());
+}
+
+SYNC_TEST(sync_timestamp, header_rejects_non_decimal_notation) {
+  CHECK(!SyncTimestamp::from_header("1e3").has_value());
+  CHECK(!SyncTimestamp::from_header("+1.5").has_value());
+  CHECK(!SyncTimestamp::from_header("1.").has_value());
+  CHECK(!SyncTimestamp::from_header(" 1").has_value());
+  CHECK(!SyncTimestamp::from_header("1.5x").has_value());
+  CHECK(SyncTimestamp::from_header("1.5").has_value());
+}
+
 SYNC_TEST(sync_timestamp, from_i64_rejects_negative) {
   CHECK(!SyncTimestamp::from_i64(-1).has_value());
   auto zero = SyncTimestamp::from_i64(0);

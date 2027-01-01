@@ -15,9 +15,12 @@
 #include "server.hpp"
 #include "settings.hpp"
 
-static std::atomic_flag g_stop = ATOMIC_FLAG_INIT;
+// volatile sig_atomic_t is the only type guaranteed to be safe to read and write
+// from an asynchronous signal handler; std::atomic_flag is lock-free but the
+// standard does not promise async-signal-safety.
+static volatile std::sig_atomic_t g_stop = 0;
 
-static void handle_signal(int /*signal*/) { g_stop.test_and_set(std::memory_order_relaxed); }
+static void handle_signal(int /*signal*/) { g_stop = 1; }
 
 int main(int argc, char *argv[]) {
   auto options = ffsync::parse_cli(argc, argv);
@@ -70,7 +73,7 @@ int main(int argc, char *argv[]) {
   std::atomic<bool> watcher_done = false;
   std::thread watcher([&] {
     while (!watcher_done.load()) {
-      if (g_stop.test(std::memory_order_relaxed)) {
+      if (g_stop != 0) {
         server.shutdown();
         return;
       }

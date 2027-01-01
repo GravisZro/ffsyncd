@@ -17,6 +17,33 @@ static constexpr std::uint64_t kQuantum = 10;
 
 static std::uint64_t quantise(std::uint64_t milliseconds) { return milliseconds - (milliseconds % kQuantum); }
 
+// Accept only plain decimal seconds (optionally negative); rejects "1e3", "inf",
+// "nan" and trailing junk that std::from_chars would otherwise accept.
+static bool is_decimal_seconds(std::string_view text) {
+  std::size_t position = 0;
+  if (position < text.size() && text[position] == '-') {
+    ++position;
+  }
+  const std::size_t integer_start = position;
+  while (position < text.size() && text[position] >= '0' && text[position] <= '9') {
+    ++position;
+  }
+  if (position == integer_start) {
+    return false;
+  }
+  if (position < text.size() && text[position] == '.') {
+    ++position;
+    const std::size_t fraction_start = position;
+    while (position < text.size() && text[position] >= '0' && text[position] <= '9') {
+      ++position;
+    }
+    if (position == fraction_start) {
+      return false;
+    }
+  }
+  return position == text.size();
+}
+
 static std::string format_header(std::uint64_t milliseconds) {
   // Two decimal places of seconds since the epoch, exactly as the reference
   // server renders X-Last-Modified.
@@ -52,6 +79,9 @@ std::expected<SyncTimestamp, std::string> SyncTimestamp::from_i64(std::int64_t m
 }
 
 std::expected<SyncTimestamp, std::string> SyncTimestamp::from_header(std::string_view header) {
+  if (!is_decimal_seconds(header)) {
+    return std::unexpected("Invalid value");
+  }
   double seconds = 0.0;
   const auto *begin = header.data();
   const auto *end = header.data() + header.size();
@@ -144,6 +174,9 @@ std::expected<SyncTimestamp, std::string> SyncTimestamp::from_rfc3339(std::strin
         std::sscanf(input.c_str() + position, "%2d:%2d", &offset_hours, &offset_minutes) != 2) {
       return std::unexpected("Invalid TIMESTAMP");
     }
+    if (offset_hours > 23 || offset_minutes > 59) {
+      return std::unexpected("Invalid TIMESTAMP");
+    }
     position += 5;
     offset_seconds = sign * (offset_hours * 3600 + offset_minutes * 60);
   } else {
@@ -165,8 +198,22 @@ std::expected<SyncTimestamp, std::string> SyncTimestamp::from_rfc3339(std::strin
   utc.tm_hour = hour;
   utc.tm_min = minute;
   utc.tm_sec = second;
+  const int input_year = utc.tm_year;
+  const int input_month = utc.tm_mon;
+  const int input_day = utc.tm_mday;
+  const int input_hour = utc.tm_hour;
+  const int input_minute = utc.tm_min;
   const std::time_t seconds = ::timegm(&utc);
   if (seconds < 0) {
+    return std::unexpected("Invalid TIMESTAMP");
+  }
+
+  // timegm() normalises out-of-range fields (e.g. February 31 becomes March 2);
+  // reject anything that did not survive the round trip.
+  std::tm normalized{};
+  if (::gmtime_r(&seconds, &normalized) == nullptr || normalized.tm_year != input_year ||
+      normalized.tm_mon != input_month || normalized.tm_mday != input_day || normalized.tm_hour != input_hour ||
+      normalized.tm_min != input_minute) {
     return std::unexpected("Invalid TIMESTAMP");
   }
 

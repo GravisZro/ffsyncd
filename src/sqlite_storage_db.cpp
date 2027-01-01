@@ -438,6 +438,15 @@ public:
       StorageStatement collections(db(), "DELETE FROM user_collections WHERE userid = ?");
       collections.bind_int(1, static_cast<std::int64_t>(user_id));
       collections.execute();
+
+      // Pending batches must not be able to resurrect the deleted records.
+      StorageStatement batch_items(db(), "DELETE FROM batch_upload_items WHERE userid = ?");
+      batch_items.bind_int(1, static_cast<std::int64_t>(user_id));
+      batch_items.execute();
+
+      StorageStatement batches(db(), "DELETE FROM batch_uploads WHERE userid = ?");
+      batches.bind_int(1, static_cast<std::int64_t>(user_id));
+      batches.execute();
       return {};
     });
   }
@@ -459,6 +468,20 @@ public:
       metadata.bind_int(2, collection_id);
       metadata.execute();
       affected += sqlite3_changes(db());
+
+      // Drop pending batches for this collection so a later commit cannot bring
+      // the deleted records back.
+      StorageStatement batch_items(db(), "DELETE FROM batch_upload_items WHERE userid = ? AND batch IN "
+                                         "(SELECT batch FROM batch_uploads WHERE userid = ? AND collection = ?)");
+      batch_items.bind_int(1, static_cast<std::int64_t>(user_id));
+      batch_items.bind_int(2, static_cast<std::int64_t>(user_id));
+      batch_items.bind_int(3, collection_id);
+      batch_items.execute();
+
+      StorageStatement batches(db(), "DELETE FROM batch_uploads WHERE userid = ? AND collection = ?");
+      batches.bind_int(1, static_cast<std::int64_t>(user_id));
+      batches.bind_int(2, collection_id);
+      batches.execute();
 
       if (affected == 0) {
         throw StorageDbFailure(DbError::collection_not_found());
@@ -642,7 +665,9 @@ public:
   std::expected<CreateBatchResult, DbError> create_batch(std::uint64_t user_id, const std::string &collection,
                                                          const std::vector<PostBso> &bsos) override {
     return guard([&]() -> std::expected<CreateBatchResult, DbError> {
-      const std::int64_t collection_id = require_collection_id(collection);
+      // A batch may be the first write to a collection, so create it on demand
+      // exactly like post_bsos() does.
+      const std::int64_t collection_id = get_or_create_collection_id(collection);
       std::int64_t batch_id = m_timestamp.as_i64() + static_cast<std::int64_t>(user_id % 10);
       bool inserted = false;
       for (int attempt = 0; attempt < 5; ++attempt) {
@@ -903,12 +928,18 @@ private:
                                      "total_bytes, \"count\") VALUES(?, ?, ?, ?, ?) "
                                      "ON CONFLICT(userid, collection) DO UPDATE SET "
                                      "last_modified = excluded.last_modified, "
-                                     "total_bytes = excluded.total_bytes, \"count\" = excluded.\"count\"");
+                                     "total_bytes = CASE WHEN ? THEN excluded.total_bytes "
+                                     "ELSE user_collections.total_bytes END, "
+                                     "\"count\" = CASE WHEN ? THEN excluded.\"count\" "
+                                     "ELSE user_collections.\"count\" END");
     statement.bind_int(1, static_cast<std::int64_t>(user_id));
     statement.bind_int(2, collection_id);
     statement.bind_int(3, m_timestamp.as_i64());
     statement.bind_int(4, static_cast<std::int64_t>(usage.total_bytes));
     statement.bind_int(5, usage.count);
+    const std::int64_t tracking = m_quota.enabled ? 1 : 0;
+    statement.bind_int(6, tracking);
+    statement.bind_int(7, tracking);
     statement.execute();
   }
 
@@ -960,10 +991,11 @@ private:
       const std::int64_t bound = params.offset->timestamp->as_i64();
       if (params.sort == Sorting::Oldest) {
         sql += " AND modified >= ?";
+        bindings.push_back(BindValue{BindValue::Type::Int, bound, {}});
       } else if (params.sort != Sorting::Index) {
         sql += " AND modified <= ?";
+        bindings.push_back(BindValue{BindValue::Type::Int, bound, {}});
       }
-      bindings.push_back(BindValue{BindValue::Type::Int, bound, {}});
     }
     if (params.older.has_value()) {
       sql += " AND modified < ?";
@@ -995,7 +1027,8 @@ private:
   static std::string_view order_clause(Sorting sort) {
     switch (sort) {
     case Sorting::Index:
-      return "sortindex DESC";
+      // The secondary keys keep pagination deterministic when sortindex values tie.
+      return "sortindex DESC, modified DESC, id DESC";
     case Sorting::Oldest:
       return "modified ASC, id ASC";
     case Sorting::Newest:
@@ -1126,8 +1159,9 @@ private:
       StorageStatement statement(db(), "INSERT INTO batch_upload_items(batch, userid, id, sortindex, payload, "
                                        "ttl_offset) VALUES(?, ?, ?, ?, ?, ?) "
                                        "ON CONFLICT(batch, userid, id) DO UPDATE SET "
-                                       "sortindex = excluded.sortindex, payload = excluded.payload, "
-                                       "ttl_offset = excluded.ttl_offset");
+                                       "sortindex = COALESCE(excluded.sortindex, batch_upload_items.sortindex), "
+                                       "payload = COALESCE(excluded.payload, batch_upload_items.payload), "
+                                       "ttl_offset = COALESCE(excluded.ttl_offset, batch_upload_items.ttl_offset)");
       statement.bind_int(1, batch_id);
       statement.bind_int(2, static_cast<std::int64_t>(user_id));
       statement.bind_text(3, bso.id);

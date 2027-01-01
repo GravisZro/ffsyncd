@@ -31,6 +31,27 @@ static std::string make_header(std::string_view id, std::string_view key, std::s
          std::string(ts) + "\"";
 }
 
+static std::string make_header_with_hash(std::string_view id, std::string_view key, std::string_view method,
+                                         std::string_view host, std::uint16_t port, std::string_view resource,
+                                         std::string_view hash, std::string_view ts = "1700000000") {
+  std::string normalized = "hawk.1.header\n";
+  normalized += ts;
+  normalized += "\nnonce1\n";
+  normalized += method;
+  normalized += "\n";
+  normalized += resource;
+  normalized += "\n";
+  normalized += host;
+  normalized += "\n";
+  normalized += std::to_string(port);
+  normalized += "\n";
+  normalized += hash;
+  normalized += "\n\n";
+  const auto mac = crypto::hmac_sha256(key, normalized);
+  return "Hawk id=\"" + std::string(id) + "\", mac=\"" + codec::base64_encode(mac) + "\", nonce=\"nonce1\", ts=\"" +
+         std::string(ts) + "\", hash=\"" + std::string(hash) + "\"";
+}
+
 static hawk::MakeTokenPlaintext plaintext(std::uint64_t expires = 2000000000) {
   return hawk::MakeTokenPlaintext{
       .node = "https://sync.example.com",
@@ -90,8 +111,7 @@ SYNC_TEST(hawk, wrong_master_secret_is_rejected) {
              .has_value());
 }
 
-SYNC_TEST(hawk, replay_and_stale_timestamps_are_rejected) {
-  const std::string master = "secret0";
+SYNC_TEST(hawk, replay_and_stale_timestamps_are_rejected) {  const std::string master = "secret0";
   auto token = hawk::make_token(plaintext(), master);
   CHECK(token.has_value());
   const auto header =
@@ -107,4 +127,42 @@ SYNC_TEST(hawk, replay_and_stale_timestamps_are_rejected) {
   CHECK(!hawk::authenticate(header, "GET", "sync.example.com", 443, "/1.5/1000/storage/x", master, kNow + 61, 60,
                             &fresh)
              .has_value());
+}
+
+SYNC_TEST(hawk, payload_hash_is_verified) {
+  const std::string master = "secret0";
+  auto token = hawk::make_token(plaintext(), master);
+  CHECK(token.has_value());
+
+  const std::string content_type = "application/json";
+  const std::string body = R"({"payload":"x"})";
+  const std::string resource = "/1.5/1000/storage/bookmarks";
+  const std::string hash =
+      codec::base64_encode(crypto::sha256("hawk.1.payload\n" + content_type + "\n" + body));
+
+  const auto header =
+      make_header_with_hash(token->id, token->derived_secret, "POST", "sync.example.com", 443, resource, hash);
+  CHECK(hawk::authenticate(header, "POST", "sync.example.com", 443, resource, master, kNow, 60, nullptr, content_type,
+                           body)
+            .has_value());
+  CHECK(!hawk::authenticate(header, "POST", "sync.example.com", 443, resource, master, kNow, 60, nullptr,
+                            content_type, "different body")
+             .has_value());
+
+  // Clients that hash the body without a content type are accepted as well.
+  const std::string hash_without_content_type = codec::base64_encode(crypto::sha256("hawk.1.payload\n\n" + body));
+  const auto lenient_header = make_header_with_hash(token->id, token->derived_secret, "POST", "sync.example.com", 443,
+                                                    resource, hash_without_content_type);
+  CHECK(hawk::authenticate(lenient_header, "POST", "sync.example.com", 443, resource, master, kNow, 60, nullptr,
+                           content_type, body)
+            .has_value());
+}
+
+SYNC_TEST(hawk, nonce_cache_evicts_instead_of_rejecting) {
+  hawk::NonceCache cache;
+  for (std::size_t i = 0; i < 65536; ++i) {
+    CHECK(cache.check_and_record("id", "1700000000", std::to_string(i), kNow, 60));
+  }
+  // The cache is full of unexpired entries; a fresh request must still be served.
+  CHECK(cache.check_and_record("id", "1700000000", "fresh", kNow, 60));
 }
