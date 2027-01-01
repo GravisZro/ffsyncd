@@ -26,6 +26,12 @@ enum class Method { Get, Post, Put, Delete, Other };
 [[nodiscard]] bool is_valid_server_scheme(std::string_view scheme);
 [[nodiscard]] bool is_valid_server_name(std::string_view name);
 
+// Split a Host header value into the host name (brackets are kept for IPv6
+// literals) and the port, defaulting to 443/80 based on the scheme. Returns
+// std::nullopt for a malformed value.
+[[nodiscard]] std::optional<std::uint16_t> port_from_host(std::string_view host, std::string_view scheme);
+[[nodiscard]] std::string host_without_port(std::string_view host);
+
 struct Request {
   Method method = Method::Other;
   std::string method_text;

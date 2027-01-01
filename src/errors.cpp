@@ -20,6 +20,10 @@ DbError DbError::conflict() { return DbError(DbErrorKind::Conflict, "An attempt 
 
 DbError DbError::quota() { return DbError(DbErrorKind::Quota, "User over quota"); }
 
+DbError DbError::size_limit(std::string message) {
+  return DbError(DbErrorKind::SizeLimit, std::move(message));
+}
+
 DbError DbError::internal(std::string message) { return DbError(DbErrorKind::Internal, std::move(message)); }
 
 int DbError::http_status() const {
@@ -35,6 +39,8 @@ int DbError::http_status() const {
     return 503;
   case DbErrorKind::Quota:
     return 403;
+  case DbErrorKind::SizeLimit:
+    return 413;
   case DbErrorKind::Internal:
     return 500;
   }
@@ -42,7 +48,13 @@ int DbError::http_status() const {
 }
 
 WeaveCode DbError::weave_code() const {
-  return m_kind == DbErrorKind::Quota ? WeaveCode::OverQuota : WeaveCode::Unknown;
+  if (m_kind == DbErrorKind::Quota) {
+    return WeaveCode::OverQuota;
+  }
+  if (m_kind == DbErrorKind::SizeLimit) {
+    return WeaveCode::SizeLimitExceeded;
+  }
+  return WeaveCode::Unknown;
 }
 
 std::string DbError::to_string() const {

@@ -28,34 +28,63 @@ static void write_status(int fd, char status) {
   } while (written < 0 && errno == EINTR);
 }
 
+// Move a descriptor above stderr so that the stdio redirection cannot clobber it.
+static int move_fd_above_stderr(int fd) {
+  if (fd > STDERR_FILENO) {
+    return fd;
+  }
+  const int moved = ::fcntl(fd, F_DUPFD, STDERR_FILENO + 1);
+  if (moved < 0) {
+    return -1;
+  }
+  ::close(fd);
+  return moved;
+}
+
 std::expected<void, std::string> daemonize() {
   int status_pipe[2];
   if (::pipe(status_pipe) < 0) {
     return std::unexpected(errno_message("pipe"));
   }
+  const int read_fd = move_fd_above_stderr(status_pipe[0]);
+  if (read_fd < 0) {
+    const std::string message = errno_message("fcntl");
+    ::close(status_pipe[0]);
+    ::close(status_pipe[1]);
+    return std::unexpected(message);
+  }
+  const int write_fd = move_fd_above_stderr(status_pipe[1]);
+  if (write_fd < 0) {
+    const std::string message = errno_message("fcntl");
+    ::close(read_fd);
+    ::close(status_pipe[1]);
+    return std::unexpected(message);
+  }
+  ::fcntl(read_fd, F_SETFD, FD_CLOEXEC);
+  ::fcntl(write_fd, F_SETFD, FD_CLOEXEC);
 
   pid_t pid = ::fork();
   if (pid < 0) {
     const std::string message = errno_message("fork");
-    ::close(status_pipe[0]);
-    ::close(status_pipe[1]);
+    ::close(read_fd);
+    ::close(write_fd);
     return std::unexpected(message);
   }
   if (pid > 0) {
     // The original process returns control to the caller/shell once the daemon
     // reports success (or closes the pipe after a failure).
-    ::close(status_pipe[1]);
+    ::close(write_fd);
     char status = -1;
     ssize_t received = 0;
     do {
-      received = ::read(status_pipe[0], &status, 1);
+      received = ::read(read_fd, &status, 1);
     } while (received < 0 && errno == EINTR);
-    ::close(status_pipe[0]);
+    ::close(read_fd);
     std::_Exit(received == 1 && status == kStatusOk ? EXIT_SUCCESS : EXIT_FAILURE);
   }
 
-  ::close(status_pipe[0]);
-  const int status_fd = status_pipe[1];
+  ::close(read_fd);
+  const int status_fd = write_fd;
 
   if (::setsid() < 0) {
     const std::string message = errno_message("setsid");

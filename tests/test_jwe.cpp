@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "codec.hpp"
+#include "crypto.hpp"
 #include "jwe.hpp"
 #include "test_harness.hpp"
 
@@ -95,4 +97,34 @@ SYNC_TEST(jwe, empty_ciphertext_is_rejected) {
 SYNC_TEST(jwe, malformed_input_is_rejected) {
   CHECK(!jwe::encrypt("not a jwk", "x").has_value());
   CHECK(!jwe::decrypt("a.b.c", "{}").has_value());
+}
+
+SYNC_TEST(jwe, non_string_jwk_members_are_rejected_without_throwing) {
+  const std::string bad_kty =
+      R"({"kty":5,"crv":"P-256","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","y":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})";
+  const std::string bad_crv =
+      R"({"kty":"EC","crv":5,"x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","y":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})";
+  bool threw = false;
+  try {
+    CHECK(!jwe::encrypt(bad_kty, "{}").has_value());
+    CHECK(!jwe::encrypt(bad_crv, "{}").has_value());
+  } catch (const std::exception &) {
+    threw = true;
+  }
+  CHECK(!threw);
+
+  // A compact JWE whose header has non-string alg/enc members must also fail
+  // cleanly rather than throwing.
+  const std::string header = R"({"alg":5,"enc":"A256GCM","epk":{}})";
+  const std::string iv = codec::base64url_encode_nopad(crypto::Bytes(12));
+  const std::string tag = codec::base64url_encode_nopad(crypto::Bytes(16));
+  const std::string compact =
+      codec::base64url_encode_nopad(crypto::as_bytes(header)) + ".." + iv + "." + "." + tag;
+  threw = false;
+  try {
+    CHECK(!jwe::decrypt(compact, R"({"d":"AQ","x":5,"y":6})").has_value());
+  } catch (const std::exception &) {
+    threw = true;
+  }
+  CHECK(!threw);
 }

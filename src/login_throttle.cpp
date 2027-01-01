@@ -3,6 +3,8 @@
 #include "login_throttle.hpp"
 
 #include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace ffsync {
 
@@ -38,21 +40,53 @@ void LoginThrottle::prune(TimePoint now) const {
       ++iterator;
     }
   }
-  // Even when every entry is still within its lifetime, keep the table bounded by
-  // dropping entries that are not currently blocking anyone.
-  for (auto iterator = m_entries.begin(); m_entries.size() >= kMaxEntries && iterator != m_entries.end();) {
+}
+
+void LoginThrottle::prune_if_due(TimePoint now) const {
+  if (now - m_last_prune < kPruneInterval) {
+    return;
+  }
+  m_last_prune = now;
+  prune(now);
+}
+
+// Keep the table bounded even when every entry is still blocked: drop entries
+// that are not blocking anyone first, then evict a batch of the oldest entries.
+void LoginThrottle::enforce_cap(TimePoint now) const {
+  // Called before inserting a new entry; leave at least one free slot.
+  if (m_entries.size() < kMaxEntries) {
+    return;
+  }
+  for (auto iterator = m_entries.begin(); iterator != m_entries.end() && m_entries.size() >= kMaxEntries;) {
     if (iterator->second.blocked_until <= now) {
       iterator = m_entries.erase(iterator);
     } else {
       ++iterator;
     }
   }
+  if (m_entries.size() < kMaxEntries) {
+    return;
+  }
+  constexpr std::size_t kEvictBatch = 256;
+  const std::size_t target = kMaxEntries > kEvictBatch ? kMaxEntries - kEvictBatch : 0;
+  const std::size_t to_remove = m_entries.size() - target;
+  using Iterator = std::unordered_map<std::string, Entry>::iterator;
+  std::vector<std::pair<TimePoint, Iterator>> entries;
+  entries.reserve(m_entries.size());
+  for (auto iterator = m_entries.begin(); iterator != m_entries.end(); ++iterator) {
+    entries.emplace_back(iterator->second.last_failure, iterator);
+  }
+  std::nth_element(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(to_remove), entries.end(),
+                   [](const auto &left, const auto &right) { return left.first < right.first; });
+  for (std::size_t i = 0; i < to_remove; ++i) {
+    m_entries.erase(entries[i].second);
+  }
 }
 
 LoginThrottle::Decision LoginThrottle::check(std::string_view ip, TimePoint now) const {
   std::lock_guard lock(m_mutex);
   if (m_entries.size() >= kPruneThreshold) {
-    prune(now);
+    prune_if_due(now);
   }
   const auto iterator = m_entries.find(key_for(ip));
   if (iterator == m_entries.end() || iterator->second.blocked_until <= now) {
@@ -63,8 +97,12 @@ LoginThrottle::Decision LoginThrottle::check(std::string_view ip, TimePoint now)
 
 void LoginThrottle::record_failure(std::string_view ip, TimePoint now) {
   std::lock_guard lock(m_mutex);
-  prune(now);
-  auto &entry = m_entries[key_for(ip)];
+  prune_if_due(now);
+  const std::string key = key_for(ip);
+  if (m_entries.find(key) == m_entries.end() && m_entries.size() >= kMaxEntries) {
+    enforce_cap(now);
+  }
+  auto &entry = m_entries[key];
   ++entry.failures;
   entry.last_failure = now;
   if (entry.failures >= kFailureThreshold) {
@@ -75,6 +113,11 @@ void LoginThrottle::record_failure(std::string_view ip, TimePoint now) {
 void LoginThrottle::record_success(std::string_view ip) {
   std::lock_guard lock(m_mutex);
   m_entries.erase(key_for(ip));
+}
+
+std::size_t LoginThrottle::size() const {
+  std::lock_guard lock(m_mutex);
+  return m_entries.size();
 }
 
 } // namespace ffsync

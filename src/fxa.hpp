@@ -62,6 +62,12 @@ private:
     std::string key;
     std::string uid;
     std::string token_hash;
+    std::string session_id;
+  };
+
+  struct CreatedSession {
+    std::string token;
+    std::string id;
   };
 
   [[nodiscard]] std::optional<http::Response> handle_config(const http::Request &);
@@ -85,17 +91,20 @@ private:
   [[nodiscard]] std::expected<std::optional<Account>, DbError> account_by_uid(std::string_view uid);
   [[nodiscard]] std::expected<std::optional<Account>, DbError> account_by_access_token(std::string_view token);
 
-  [[nodiscard]] std::expected<std::string, DbError> create_session(std::string_view uid);
+  [[nodiscard]] std::expected<CreatedSession, DbError> create_session(std::string_view uid);
   [[nodiscard]] std::expected<std::optional<Session>, DbError> session_by_id(std::string_view id);
   [[nodiscard]] std::expected<std::optional<Session>, DbError> authenticate_session(const http::Request &request);
 
   [[nodiscard]] std::expected<std::string, DbError> create_code(std::string_view uid, std::string_view client_id,
                                                                 std::string_view scope, std::string_view challenge,
-                                                                std::string_view keys_jwk);
+                                                                std::string_view keys_jwk,
+                                                                std::string_view session_id);
   [[nodiscard]] std::expected<std::string, DbError> issue_access_token(std::string_view uid, std::string_view client_id,
-                                                                       std::string_view scope);
+                                                                       std::string_view scope,
+                                                                       std::string_view session_id);
   [[nodiscard]] std::expected<std::string, DbError>
-  issue_refresh_token(std::string_view uid, std::string_view client_id, std::string_view scope);
+  issue_refresh_token(std::string_view uid, std::string_view client_id, std::string_view scope,
+                      std::string_view session_id);
 
   [[nodiscard]] std::string scoped_keys_json(const Account &account) const;
 

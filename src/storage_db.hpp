@@ -87,6 +87,9 @@ struct QuotaConfig {
   bool enabled = false;
   bool enforced = false;
   std::uint64_t limit = 0;
+  // Per-collection limits applied to batch uploads regardless of enable_quota.
+  std::uint64_t max_total_bytes = 0x0FA00000ULL;
+  std::uint64_t max_total_records = 10000;
 };
 
 class DbSession {

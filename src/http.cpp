@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 
 namespace ffsync::http {
 
@@ -101,6 +102,57 @@ std::optional<std::string> Request::header(std::string_view name) const {
 }
 
 bool is_valid_server_scheme(std::string_view scheme) { return scheme == "http" || scheme == "https"; }
+
+// Returns the position of the colon separating host and port, or npos when the
+// value has no port. Handles bracketed IPv6 literals ("[::1]:8080").
+static std::string_view::size_type port_separator(std::string_view host) {
+  if (!host.empty() && host.front() == '[') {
+    const auto close = host.find(']');
+    if (close == std::string_view::npos) {
+      return std::string_view::npos;
+    }
+    if (close + 1 < host.size() && host[close + 1] == ':') {
+      return close + 1;
+    }
+    return std::string_view::npos;
+  }
+  return host.rfind(':');
+}
+
+std::optional<std::uint16_t> port_from_host(std::string_view host, std::string_view scheme) {
+  if (host.empty()) {
+    return std::nullopt;
+  }
+  if (host.front() == '[') {
+    const auto close = host.find(']');
+    if (close == std::string_view::npos) {
+      return std::nullopt;
+    }
+    // Nothing may follow the closing bracket except ":port".
+    if (close + 1 < host.size() && host[close + 1] != ':') {
+      return std::nullopt;
+    }
+  }
+  const auto colon = port_separator(host);
+  if (colon == std::string_view::npos) {
+    return scheme == "https" ? 443 : 80;
+  }
+  std::uint32_t port = 0;
+  const auto text = host.substr(colon + 1);
+  if (text.empty()) {
+    return std::nullopt;
+  }
+  const auto result = std::from_chars(text.data(), text.data() + text.size(), port);
+  if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || port > 65535) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint16_t>(port);
+}
+
+std::string host_without_port(std::string_view host) {
+  const auto colon = port_separator(host);
+  return colon == std::string_view::npos ? std::string(host) : std::string(host.substr(0, colon));
+}
 
 bool is_valid_server_name(std::string_view name) {
   if (name.empty() || name.size() > 255) {

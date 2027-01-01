@@ -97,7 +97,11 @@ static std::expected<std::uint64_t, ApiError> linux_uid(std::string_view usernam
   passwd entry{};
   passwd *result = nullptr;
   const int status = ::getpwnam_r(name.c_str(), &entry, buffer.data(), buffer.size(), &result);
-  if (status != 0 || result == nullptr) {
+  if (status != 0) {
+    // ERANGE/ENOMEM/EIO are lookup failures, not an unknown user.
+    return std::unexpected(ApiError::internal("User lookup failed"));
+  }
+  if (result == nullptr) {
     return std::unexpected(ApiError::unauthorized("Unknown user"));
   }
   return static_cast<std::uint64_t>(entry.pw_uid);

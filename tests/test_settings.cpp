@@ -189,4 +189,19 @@ SYNC_TEST(settings, config_file_rejects_unsafe_values) {
     TempConfig config("master_secret = secret\nfastcgi_socket = relative.sock\n");
     CHECK(!Settings::from_config_file(config.path()).has_value());
   }
+  {
+    TempConfig config("master_secret = CHANGE_ME\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+  {
+    TempConfig config("master_secret = secret\nconnection_timeout_seconds = 0\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+}
+
+SYNC_TEST(settings, connection_timeout_is_configurable) {
+  TempConfig config("master_secret = secret\nconnection_timeout_seconds = 12\n");
+  auto settings = Settings::from_config_file(config.path());
+  CHECK(settings.has_value());
+  CHECK_EQ(settings->connection_timeout_seconds, 12);
 }

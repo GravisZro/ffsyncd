@@ -235,6 +235,7 @@ quoted, and base64 secrets keep their `=` padding.
 | `ffsync_database_url` | `/var/lib/ffsyncd/sync.sqlite3` | Sync SQLite database |
 | `fxa_database_url` | `/var/lib/ffsyncd/fxa.sqlite3` | Accounts/OAuth SQLite database |
 | `pam_service` | `syncserver` | PAM service name |
+| `connection_timeout_seconds` | `30` | Per-connection I/O timeout |
 | `fxa_client_id` | Firefox desktop ID | Expected OAuth client |
 | `fxa_metrics_hash_secret` | `master_secret` | Metrics hash secret |
 | `token_duration` | `3600` | HAWK token lifetime (seconds) |
@@ -290,8 +291,8 @@ timeout are enabled; schemas are created at startup.
   service group, and never expose it on a network socket.
 - Run behind HTTPS. FxA credentials and WebChannel login must not traverse
   plain HTTP (except with `identity.fxaccounts.allowHttp=true` for local tests).
-- Passwords are wiped from decoded buffers and credential objects; they are
-  never logged.
+- Passwords are wiped from decoded buffers, credential objects and request
+  bodies after handling; they are never logged.
 - Failed password authentication is throttled per client IP. After three
   failures, the IP enters an exponential cooldown starting at 30 seconds and
   capped at one hour. A successful login clears the cooldown.

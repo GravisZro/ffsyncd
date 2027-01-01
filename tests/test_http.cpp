@@ -77,3 +77,19 @@ SYNC_TEST(http, base_url_ignores_invalid_server_values) {
   request.server_port = 443;
   CHECK_EQ(request.base_url(), "https://sync.example.com");
 }
+
+SYNC_TEST(http, host_header_parsing_handles_ipv6_and_ports) {
+  CHECK_EQ(http::host_without_port("sync.example.com:8000"), "sync.example.com");
+  CHECK_EQ(http::host_without_port("sync.example.com"), "sync.example.com");
+  CHECK_EQ(http::host_without_port("[::1]:8000"), "[::1]");
+  CHECK_EQ(http::host_without_port("[::1]"), "[::1]");
+
+  CHECK_EQ(http::port_from_host("sync.example.com", "https"), std::optional<std::uint16_t>{443});
+  CHECK_EQ(http::port_from_host("sync.example.com", "http"), std::optional<std::uint16_t>{80});
+  CHECK_EQ(http::port_from_host("sync.example.com:8443", "https"), std::optional<std::uint16_t>{8443});
+  CHECK_EQ(http::port_from_host("[::1]", "https"), std::optional<std::uint16_t>{443});
+  CHECK_EQ(http::port_from_host("[::1]:8443", "https"), std::optional<std::uint16_t>{8443});
+  CHECK(!http::port_from_host("sync.example.com:junk", "https").has_value());
+  CHECK(!http::port_from_host("[::1", "https").has_value());
+  CHECK(!http::port_from_host("[::1]x", "https").has_value());
+}

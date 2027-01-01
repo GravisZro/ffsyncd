@@ -77,12 +77,27 @@ std::expected<Header, ApiError> parse_header(std::string_view value) {
 
     std::string raw_value;
     if (!rest.empty() && rest.front() == '"') {
-      const auto closing = rest.find('"', 1);
-      if (closing == std::string_view::npos) {
+      // Quoted string with backslash escaping.
+      std::string_view cursor = rest.substr(1);
+      bool closed = false;
+      while (!cursor.empty()) {
+        const char c = cursor.front();
+        cursor.remove_prefix(1);
+        if (c == '\\' && !cursor.empty()) {
+          raw_value.push_back(cursor.front());
+          cursor.remove_prefix(1);
+          continue;
+        }
+        if (c == '"') {
+          closed = true;
+          break;
+        }
+        raw_value.push_back(c);
+      }
+      if (!closed) {
         return std::unexpected(ApiError::unauthorized("unterminated Hawk value"));
       }
-      raw_value = std::string(rest.substr(1, closing - 1));
-      rest.remove_prefix(closing + 1);
+      rest = cursor;
     } else {
       const auto comma = rest.find(',');
       if (comma == std::string_view::npos) {

@@ -30,6 +30,13 @@ static constexpr std::uint8_t kKeepConnectionFlag = 1;
 static constexpr std::uint8_t kRequestComplete = 0;
 static constexpr std::uint8_t kUnknownRole = 3;
 
+static void wipe_bytes(std::string &text) {
+  if (!text.empty()) {
+    ::explicit_bzero(text.data(), text.size());
+  }
+  text.clear();
+}
+
 static std::string to_lower(std::string_view text) {
   std::string out(text);
   std::transform(out.begin(), out.end(), out.begin(),
@@ -348,16 +355,24 @@ std::expected<void, std::string> Server::bind() {
     return std::unexpected(std::string("socket: ") + std::strerror(errno));
   }
 
-  // Bind to a temporary name and rename() it into place. The final path never
-  // exists with wider permissions, and there is no window in which it is absent
-  // (which the old unlink()+bind() sequence left open to local attackers).
+  // Bind to a short temporary name in the same directory and rename() it into
+  // place. The final path never exists with wider permissions, and there is no
+  // window in which it is absent (which the old unlink()+bind() sequence left
+  // open to local attackers).
   std::string bind_path = m_options.socket_path;
-  const std::string suffix = ".tmp." + std::to_string(static_cast<long>(::getpid()));
-  const bool use_temporary = bind_path.size() + suffix.size() < sizeof(sockaddr_un::sun_path);
-  if (use_temporary) {
-    bind_path += suffix;
-  } else {
-    // Too long for the temporary suffix; fall back to removing a stale socket.
+  bool use_temporary = false;
+  {
+    const auto slash = m_options.socket_path.rfind('/');
+    const std::string directory =
+        slash == std::string::npos ? std::string(".") : m_options.socket_path.substr(0, slash);
+    const std::string suffix = "/.ffs." + std::to_string(static_cast<long>(::getpid()));
+    if (directory.size() + suffix.size() < sizeof(sockaddr_un::sun_path)) {
+      bind_path = directory + suffix;
+      use_temporary = true;
+      ::unlink(bind_path.c_str());
+    }
+  }
+  if (!use_temporary) {
     ::unlink(bind_path.c_str());
   }
 
@@ -632,17 +647,23 @@ void Server::handle_connection(Connection connection) {
     }
 
     http::Response response;
+    http::Request request;
     if (body_too_large) {
       response = simple_response(413, static_cast<int>(WeaveCode::SizeLimitExceeded));
     } else {
       try {
-        response = m_handler(to_http_request(cgi));
+        request = to_http_request(cgi);
+        response = m_handler(request);
       } catch (const std::exception &) {
         response = simple_response(500, static_cast<int>(WeaveCode::Unknown));
       } catch (...) {
         response = simple_response(500, static_cast<int>(WeaveCode::Unknown));
       }
     }
+    // Request bodies may contain credentials; do not leave them in memory after
+    // the handler returns.
+    wipe_bytes(request.body);
+    wipe_bytes(cgi.body);
 
     send_records(connection.fd, request_id, encode_cgi_response(response));
     send_end_request(connection.fd, request_id);

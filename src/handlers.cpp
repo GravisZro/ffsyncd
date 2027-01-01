@@ -34,25 +34,6 @@ static std::int64_t now_seconds() {
   return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-static std::string host_without_port(std::string_view host) {
-  const auto colon = host.rfind(':');
-  return colon == std::string_view::npos ? std::string(host) : std::string(host.substr(0, colon));
-}
-
-static std::optional<std::uint16_t> port_from_host(std::string_view host, std::string_view scheme) {
-  const auto colon = host.rfind(':');
-  if (colon == std::string_view::npos) {
-    return scheme == "https" ? 443 : 80;
-  }
-  std::uint32_t port = 0;
-  const auto text = host.substr(colon + 1);
-  const auto result = std::from_chars(text.data(), text.data() + text.size(), port);
-  if (result.ec != std::errc{} || result.ptr != text.data() + text.size() || port > 65535) {
-    return std::nullopt;
-  }
-  return static_cast<std::uint16_t>(port);
-}
-
 static std::string to_lower(std::string_view text) {
   std::string out(text);
   std::transform(out.begin(), out.end(), out.begin(),
@@ -298,7 +279,7 @@ static bool accepts_newlines(const http::Request &request) {
     while (!item.empty() && (item.back() == ' ' || item.back() == '\t')) {
       item.remove_suffix(1);
     }
-    if (item == "application/newlines") {
+    if (to_lower(item) == "application/newlines") {
       return true;
     }
     if (comma == std::string_view::npos) {
@@ -610,7 +591,7 @@ std::expected<UserIdentity, ApiError> Application::authenticate(const http::Requ
     if (!host_header.has_value()) {
       return std::unexpected(ApiError::unauthorized("Missing Host header"));
     }
-    const auto port = port_from_host(*host_header, request.scheme);
+    const auto port = http::port_from_host(*host_header, request.scheme);
     if (!port.has_value()) {
       return std::unexpected(ApiError::unauthorized("Invalid Host header"));
     }
@@ -618,7 +599,7 @@ std::expected<UserIdentity, ApiError> Application::authenticate(const http::Requ
     if (!request.query.empty()) {
       resource += "?" + request.query;
     }
-    auto payload = hawk::authenticate(*header, request.method_text, host_without_port(*host_header), *port, resource,
+    auto payload = hawk::authenticate(*header, request.method_text, http::host_without_port(*host_header), *port, resource,
                                       m_settings.master_secret, now_seconds(), kHawkLeewaySeconds, &m_nonce_cache,
                                       request.header("content-type").value_or(""), request.body);
     if (!payload.has_value()) {
@@ -1170,7 +1151,8 @@ Application::post_collection_batch(DbSession &session, std::uint64_t user_id, co
     if (!valid.empty()) {
       auto appended = session.append_to_batch(user_id, collection, batch, valid);
       if (!appended.has_value()) {
-        if (appended.error().is_conflict() || appended.error().is_quota()) {
+        if (appended.error().is_conflict() || appended.error().is_quota() ||
+            appended.error().is_size_limit()) {
           return db_error(appended.error());
         }
         for (const auto &id : ids) {

@@ -117,6 +117,17 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     settings.pam_service = value;
     return std::nullopt;
   }
+  if (key == "connection_timeout_seconds") {
+    auto parsed = parse_unsigned(key, value);
+    if (!parsed.has_value()) {
+      return parsed.error();
+    }
+    if (*parsed == 0 || *parsed > 86400) {
+      return "invalid value for " + std::string(key) + ": " + std::string(value);
+    }
+    settings.connection_timeout_seconds = static_cast<int>(*parsed);
+    return std::nullopt;
+  }
   // Deprecated: the email domain is derived from each request.
   if (key == "fxa_email_domain") {
     return std::nullopt;
@@ -247,8 +258,14 @@ static std::optional<std::string> validate(Settings &settings) {
   if (settings.master_secret.empty()) {
     return "master_secret must be set in the configuration file";
   }
+  if (settings.master_secret == "CHANGE_ME") {
+    return "master_secret must not be left at the example placeholder";
+  }
   if (settings.fxa_metrics_hash_secret.empty()) {
     settings.fxa_metrics_hash_secret = settings.master_secret;
+  }
+  if (settings.fxa_metrics_hash_secret == "CHANGE_ME") {
+    return "fxa_metrics_hash_secret must not be left at the example placeholder";
   }
   if (settings.pam_service.empty()) {
     return "pam_service must not be empty";

@@ -101,3 +101,12 @@ SYNC_TEST(login_throttle, empty_ip_uses_unknown_bucket) {
   CHECK(!throttle.check("", now).allowed);
   CHECK(!throttle.check("unknown", now).allowed);
 }
+
+SYNC_TEST(login_throttle, table_size_is_bounded) {
+  LoginThrottle throttle;
+  const auto now = at_seconds(10000);
+  for (std::size_t i = 0; i < LoginThrottle::kMaxEntries + 300; ++i) {
+    throttle.record_failure("ip-" + std::to_string(i), now);
+  }
+  CHECK(throttle.size() <= LoginThrottle::kMaxEntries);
+}

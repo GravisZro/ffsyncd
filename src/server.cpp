@@ -24,10 +24,13 @@ std::expected<void, std::string> SyncServer::initialize() {
     return std::unexpected("master_secret must be set in the configuration file");
   }
 
-  auto storage = std::make_shared<SqliteStorageDb>(m_settings.ffsync_database_url,
-                                                   QuotaConfig{.enabled = m_settings.enable_quota,
-                                                               .enforced = m_settings.enforce_quota,
-                                                               .limit = m_settings.limits.max_quota_limit});
+  auto storage = std::make_shared<SqliteStorageDb>(
+      m_settings.ffsync_database_url,
+      QuotaConfig{.enabled = m_settings.enable_quota,
+                  .enforced = m_settings.enforce_quota,
+                  .limit = m_settings.limits.max_quota_limit,
+                  .max_total_bytes = m_settings.limits.max_total_bytes,
+                  .max_total_records = m_settings.limits.max_total_records});
   if (auto result = storage->initialize(); !result.has_value()) {
     return std::unexpected("storage database: " + result.error().to_string());
   }
@@ -48,6 +51,7 @@ std::expected<void, std::string> SyncServer::initialize() {
   options.socket_mode = m_settings.fastcgi_socket_mode;
   options.max_request_bytes = m_settings.limits.max_request_bytes;
   options.worker_threads = m_settings.worker_threads;
+  options.connection_timeout_seconds = m_settings.connection_timeout_seconds;
   m_fastcgi = std::make_unique<fastcgi::Server>(
       options, [this](const http::Request &request) { return m_application->handle(request); });
   return {};

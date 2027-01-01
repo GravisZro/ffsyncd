@@ -31,10 +31,12 @@ public:
   // kMaxEntries (entries that are not blocking anyone are dropped first).
   static constexpr std::size_t kPruneThreshold = 1024;
   static constexpr std::size_t kMaxEntries = 65536;
+  static constexpr std::chrono::seconds kPruneInterval{30};
 
   [[nodiscard]] Decision check(std::string_view ip, TimePoint now) const;
   void record_failure(std::string_view ip, TimePoint now);
   void record_success(std::string_view ip);
+  [[nodiscard]] std::size_t size() const;
 
 private:
   struct Entry {
@@ -47,9 +49,12 @@ private:
   [[nodiscard]] static std::chrono::seconds cooldown_for(std::size_t failures);
   [[nodiscard]] static std::chrono::seconds seconds_until(TimePoint now, TimePoint until);
   void prune(TimePoint now) const;
+  void prune_if_due(TimePoint now) const;
+  void enforce_cap(TimePoint now) const;
 
   mutable std::mutex m_mutex;
   mutable std::unordered_map<std::string, Entry> m_entries;
+  mutable TimePoint m_last_prune{};
 };
 
 } // namespace ffsync

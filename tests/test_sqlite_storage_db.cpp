@@ -534,6 +534,28 @@ SYNC_TEST(sqlite_db, index_sort_ignores_a_timestamp_offset) {
   CHECK_EQ(page->items.size(), std::size_t{1});
 }
 
+SYNC_TEST(sqlite_db, batch_total_limits_are_enforced) {
+  TempDb fixture(QuotaConfig{.max_total_records = 3});
+  auto writer = fixture.db.open_session();
+  begin_write(*writer);
+  auto batch = writer->create_batch(1, "bookmarks", {});
+  CHECK(batch.has_value());
+
+  std::vector<PostBso> first{PostBso{.id = "a", .payload = "1"}, PostBso{.id = "b", .payload = "2"}};
+  CHECK(writer->append_to_batch(1, "bookmarks", *batch, first).has_value());
+
+  std::vector<PostBso> second{PostBso{.id = "c", .payload = "3"}, PostBso{.id = "d", .payload = "4"}};
+  auto too_many = writer->append_to_batch(1, "bookmarks", *batch, second);
+  CHECK(!too_many.has_value());
+  CHECK(too_many.error().is_size_limit());
+
+  // The rejected append must not have staged any of its records.
+  std::vector<PostBso> third{PostBso{.id = "c", .payload = "3"}};
+  CHECK(writer->append_to_batch(1, "bookmarks", *batch, third).has_value());
+  CHECK(writer->commit_batch(1, "bookmarks", batch->id).has_value());
+  CHECK(writer->commit().has_value());
+}
+
 SYNC_TEST(sqlite_db, quota_bookkeeping_survives_tracking_being_disabled) {
   const std::string path = unique_path();
   {

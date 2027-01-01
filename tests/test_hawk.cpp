@@ -166,3 +166,10 @@ SYNC_TEST(hawk, nonce_cache_evicts_instead_of_rejecting) {
   // The cache is full of unexpired entries; a fresh request must still be served.
   CHECK(cache.check_and_record("id", "1700000000", "fresh", kNow, 60));
 }
+
+SYNC_TEST(hawk, quoted_values_support_escaped_quotes) {
+  auto header = hawk::parse_header(R"(Hawk id="a\"b", ts="1", nonce="n", mac="m", ext="line\"quote")");
+  CHECK(header.has_value());
+  CHECK_EQ(header->id, "a\"b");
+  CHECK_EQ(header->ext, "line\"quote");
+}

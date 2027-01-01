@@ -32,6 +32,7 @@ enum class DbErrorKind {
   BatchNotFound,
   Conflict,
   Quota,
+  SizeLimit,
   Internal,
 };
 
@@ -44,6 +45,7 @@ public:
   [[nodiscard]] static DbError batch_not_found();
   [[nodiscard]] static DbError conflict();
   [[nodiscard]] static DbError quota();
+  [[nodiscard]] static DbError size_limit(std::string message = "size-limit-exceeded");
   [[nodiscard]] static DbError internal(std::string message);
 
   [[nodiscard]] DbErrorKind kind() const { return m_kind; }
@@ -56,6 +58,7 @@ public:
   [[nodiscard]] bool is_batch_not_found() const { return m_kind == DbErrorKind::BatchNotFound; }
   [[nodiscard]] bool is_conflict() const { return m_kind == DbErrorKind::Conflict; }
   [[nodiscard]] bool is_quota() const { return m_kind == DbErrorKind::Quota; }
+  [[nodiscard]] bool is_size_limit() const { return m_kind == DbErrorKind::SizeLimit; }
 
   [[nodiscard]] std::string to_string() const;
 

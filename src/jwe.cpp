@@ -47,12 +47,21 @@ static std::expected<crypto::Bytes, std::string> decode_b64(std::string_view tex
   return *decoded;
 }
 
+// Fetch a string member without throwing when the value has another type.
+static std::string json_string(const nlohmann::json &document, std::string_view key) {
+  const auto iterator = document.find(key);
+  if (iterator == document.end() || !iterator->is_string()) {
+    return {};
+  }
+  return iterator->get<std::string>();
+}
+
 static std::expected<JwePublicKey, std::string> parse_public_jwk(std::string_view json) {
   const auto document = nlohmann::json::parse(json, nullptr, false);
   if (document.is_discarded() || !document.is_object()) {
     return std::unexpected("invalid JWK");
   }
-  if (document.value("kty", "") != "EC" || document.value("crv", "") != kCurve) {
+  if (json_string(document, "kty") != "EC" || json_string(document, "crv") != kCurve) {
     return std::unexpected("unsupported JWK");
   }
   if (!document.contains("x") || !document.contains("y") || !document["x"].is_string() || !document["y"].is_string()) {
@@ -351,8 +360,8 @@ std::expected<std::string, std::string> decrypt(std::string_view compact_jwe, st
   }
 
   const auto header = nlohmann::json::parse(crypto::as_string_view(*header_bytes), nullptr, false);
-  if (header.is_discarded() || header.value("alg", "") != "ECDH-ES" || header.value("enc", "") != "A256GCM" ||
-      !header.contains("epk")) {
+  if (header.is_discarded() || !header.is_object() || json_string(header, "alg") != "ECDH-ES" ||
+      json_string(header, "enc") != "A256GCM" || !header.contains("epk")) {
     return std::unexpected("unsupported JWE header");
   }
 
@@ -366,12 +375,13 @@ std::expected<std::string, std::string> decrypt(std::string_view compact_jwe, st
   }
 
   const auto private_jwk = nlohmann::json::parse(private_jwk_json, nullptr, false);
-  if (private_jwk.is_discarded() || !private_jwk.contains("d") || !private_jwk["d"].is_string()) {
+  if (private_jwk.is_discarded() || !private_jwk.is_object() || !private_jwk.contains("d") ||
+      !private_jwk["d"].is_string()) {
     return std::unexpected("invalid private JWK");
   }
   const auto private_bytes = codec::base64_decode(private_jwk["d"].get<std::string>());
-  const auto x_bytes = codec::base64_decode(private_jwk.value("x", ""));
-  const auto y_bytes = codec::base64_decode(private_jwk.value("y", ""));
+  const auto x_bytes = codec::base64_decode(json_string(private_jwk, "x"));
+  const auto y_bytes = codec::base64_decode(json_string(private_jwk, "y"));
   if (!private_bytes.has_value() || !x_bytes.has_value() || !y_bytes.has_value() || x_bytes->size() != 32 ||
       y_bytes->size() != 32) {
     return std::unexpected("invalid private JWK coordinates");

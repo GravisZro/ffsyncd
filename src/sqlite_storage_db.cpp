@@ -1155,6 +1155,72 @@ private:
       }
     }
 
+    // Enforce the per-collection total record/byte limits server-side; the
+    // client-supplied X-Weave-Total-* headers are advisory only.
+    if (m_quota.max_total_records != 0 || m_quota.max_total_bytes != 0) {
+      std::int64_t collection_id = 0;
+      {
+        StorageStatement lookup(db(), "SELECT collection FROM batch_uploads WHERE batch = ? AND userid = ?");
+        lookup.bind_int(1, batch_id);
+        lookup.bind_int(2, static_cast<std::int64_t>(user_id));
+        if (lookup.next()) {
+          collection_id = lookup.column_int64(0);
+        }
+      }
+      std::vector<std::string> incoming_ids;
+      incoming_ids.reserve(bsos.size());
+      std::int64_t incoming_bytes = 0;
+      for (const auto &bso : bsos) {
+        incoming_ids.push_back(bso.id);
+        if (bso.payload.has_value()) {
+          incoming_bytes += static_cast<std::int64_t>(bso.payload->size());
+        }
+      }
+
+      std::int64_t existing_records = 0;
+      std::int64_t existing_bytes = 0;
+      {
+        StorageStatement statement(db(), "SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)), 0) FROM bso "
+                                         "WHERE userid = ? AND collection = ? AND ttl > ?");
+        statement.bind_int(1, static_cast<std::int64_t>(user_id));
+        statement.bind_int(2, collection_id);
+        statement.bind_int(3, m_timestamp.as_i64());
+        if (statement.next()) {
+          existing_records = statement.column_int64(0);
+          existing_bytes = statement.column_int64(1);
+        }
+      }
+      std::int64_t pending_records = 0;
+      std::int64_t pending_bytes = 0;
+      {
+        std::string sql = "SELECT COUNT(*), COALESCE(SUM(LENGTH(payload)), 0) FROM batch_upload_items "
+                          "WHERE batch = ? AND userid = ?";
+        if (!incoming_ids.empty()) {
+          sql += " AND id NOT IN (" + in_placeholders(incoming_ids.size()) + ")";
+        }
+        StorageStatement statement(db(), sql);
+        int index = 1;
+        statement.bind_int(index++, batch_id);
+        statement.bind_int(index++, static_cast<std::int64_t>(user_id));
+        for (const auto &id : incoming_ids) {
+          statement.bind_text(index++, id);
+        }
+        if (statement.next()) {
+          pending_records = statement.column_int64(0);
+          pending_bytes = statement.column_int64(1);
+        }
+      }
+      const std::int64_t projected_records =
+          existing_records + pending_records + static_cast<std::int64_t>(incoming_ids.size());
+      const std::int64_t projected_bytes = existing_bytes + pending_bytes + incoming_bytes;
+      if ((m_quota.max_total_records != 0 &&
+           projected_records > static_cast<std::int64_t>(m_quota.max_total_records)) ||
+          (m_quota.max_total_bytes != 0 &&
+           projected_bytes > static_cast<std::int64_t>(m_quota.max_total_bytes))) {
+        throw StorageDbFailure(DbError::size_limit());
+      }
+    }
+
     for (const auto &bso : bsos) {
       StorageStatement statement(db(), "INSERT INTO batch_upload_items(batch, userid, id, sortindex, payload, "
                                        "ttl_offset) VALUES(?, ?, ?, ?, ?, ?) "

@@ -3,9 +3,12 @@
 #include <unistd.h>
 
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <string>
+
+#include <sqlite3.h>
 
 #include <nlohmann/json.hpp>
 
@@ -63,6 +66,7 @@ struct Fixture {
     authenticator =
         std::make_shared<StaticAuthenticator>(std::map<std::string, StaticAuthenticator::Entry, std::less<>>{
             {"alice", {.password = "hunter2", .uid = 1000}},
+            {"bob", {.password = "secret", .uid = 1001}},
         });
     throttle = std::make_shared<LoginThrottle>();
     service = std::make_unique<FxaService>(settings, authenticator, throttle);
@@ -78,8 +82,8 @@ struct Fixture {
 };
 
 static std::string form_body(const std::string &challenge, const std::string &keys_jwk,
-                             std::string_view password = "hunter2") {
-  return "username=alice&password=" + std::string(password) +
+                             std::string_view password = "hunter2", std::string_view username = "alice") {
+  return "username=" + std::string(username) + "&password=" + std::string(password) +
          "&client_id=5882386c6d801776"
          "&scope=https%3A%2F%2Fidentity.mozilla.com%2Fapps%2Foldsync%20profile"
          "&state=state123&code_challenge=" +
@@ -108,9 +112,12 @@ SYNC_TEST(fxa, config_and_page) {
   CHECK(openid.has_value());
   CHECK_EQ(openid->status, 200);
   const auto openid_body = nlohmann::json::parse(openid->body);
-  CHECK_EQ(openid_body["authorization_endpoint"], "https://sync.example.com/oauth/authorization");
   CHECK_EQ(openid_body["token_endpoint"], "https://sync.example.com/v1/oauth/token");
   CHECK_EQ(openid_body["userinfo_endpoint"], "https://sync.example.com/v1/profile");
+  // Unimplemented endpoints must not be advertised.
+  CHECK(!openid_body.contains("authorization_endpoint"));
+  CHECK(!openid_body.contains("introspection_endpoint"));
+  CHECK(!openid_body.contains("jwks_uri"));
 
   auto page = fixture.service->handle(request(http::Method::Get, "/"), {});
   CHECK(page.has_value());
@@ -255,7 +262,8 @@ SYNC_TEST(fxa, bad_password_is_rejected) {
   CHECK_EQ(login->status, 401);
 }
 
-static std::string login(Fixture &fixture, std::string_view verifier, std::string_view password);
+static std::string login(Fixture &fixture, std::string_view verifier, std::string_view password = "hunter2",
+                         std::string_view username = "alice");
 
 SYNC_TEST(fxa, failed_logins_are_rate_limited) {
   Fixture fixture;
@@ -292,13 +300,15 @@ static std::string session_id(const std::string &session_token) {
   return codec::hex_encode(std::span<const std::byte>(derived.data(), 32));
 }
 
-static std::string login(Fixture &fixture, std::string_view verifier, std::string_view password = "hunter2") {
+static std::string login(Fixture &fixture, std::string_view verifier, std::string_view password,
+                         std::string_view username) {
   auto keypair = jwe::generate_keypair();
   CHECK(keypair.has_value());
   const auto keys_jwk = codec::base64url_encode_nopad(crypto::as_bytes(keypair->public_jwk));
   const auto challenge = codec::base64url_encode_nopad(crypto::sha256(verifier));
   auto response = fixture.service->handle(
-      request(http::Method::Post, "/fxa/login", form_body(challenge, keys_jwk, password)), {"fxa", "login"});
+      request(http::Method::Post, "/fxa/login", form_body(challenge, keys_jwk, password, username)),
+      {"fxa", "login"});
   CHECK(response.has_value());
   CHECK_EQ(response->status, 200);
   return response->body;
@@ -607,4 +617,280 @@ SYNC_TEST(fxa, refresh_token_is_client_bound_and_revocable) {
                                          {"v1", "oauth", "token"});
   CHECK(revoked.has_value());
   CHECK_EQ(revoked->status, 400);
+}
+
+SYNC_TEST(fxa, wrong_typed_keys_jwk_is_rejected_without_500) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto challenge = codec::base64url_encode_nopad(crypto::sha256(verifier));
+  const std::string jwk =
+      R"({"kty":5,"crv":"P-256","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","y":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})";
+  const auto keys_jwk = codec::base64url_encode_nopad(crypto::as_bytes(jwk));
+
+  auto login_response = fixture.service->handle(
+      request(http::Method::Post, "/fxa/login", form_body(challenge, keys_jwk)), {"fxa", "login"});
+  CHECK(login_response.has_value());
+  CHECK_EQ(login_response->status, 200);
+  const std::string code = nlohmann::json::parse(login_response->body)["code"];
+
+  auto token = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                               nlohmann::json{{"grant_type", "authorization_code"},
+                                                              {"code", code},
+                                                              {"client_id", "5882386c6d801776"},
+                                                              {"code_verifier", verifier}}
+                                                   .dump()),
+                                       {"v1", "oauth", "token"});
+  CHECK(token.has_value());
+  CHECK_EQ(token->status, 400);
+  CHECK_EQ(nlohmann::json::parse(token->body)["message"], "Invalid keys_jwk");
+}
+
+SYNC_TEST(fxa, login_validates_client_and_redirect_uri) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto challenge = codec::base64url_encode_nopad(crypto::sha256(verifier));
+  const std::string base = "username=alice&password=hunter2&scope=https%3A%2F%2Fidentity.mozilla.com%2Fapps%2Foldsync"
+                           "&state=s&code_challenge=" +
+                           challenge + "&code_challenge_method=S256";
+
+  auto unknown_client = fixture.service->handle(
+      request(http::Method::Post, "/fxa/login", base + "&client_id=not-firefox"), {"fxa", "login"});
+  CHECK(unknown_client.has_value());
+  CHECK_EQ(unknown_client->status, 400);
+
+  auto bad_redirect = fixture.service->handle(
+      request(http::Method::Post, "/fxa/login",
+              base + "&client_id=5882386c6d801776&redirect_uri=javascript%3Aalert(1)"),
+      {"fxa", "login"});
+  CHECK(bad_redirect.has_value());
+  CHECK_EQ(bad_redirect->status, 400);
+
+  auto good_redirect = fixture.service->handle(
+      request(http::Method::Post, "/fxa/login",
+              base + "&client_id=5882386c6d801776&redirect_uri=https%3A%2F%2Fsync.example.com%2Fcb"),
+      {"fxa", "login"});
+  CHECK(good_redirect.has_value());
+  CHECK_EQ(good_redirect->status, 200);
+}
+
+SYNC_TEST(fxa, device_id_owned_by_another_account_is_rejected) {
+  Fixture fixture;
+  const auto alice_login = nlohmann::json::parse(login(fixture, "verifier-alice"));
+  const std::string alice_session = session_id(alice_login["session_token"]);
+
+  auto register_alice = request(http::Method::Post, "/v1/account/device",
+                                nlohmann::json{{"id", "shared-device"}, {"name", "alice browser"}, {"type", "desktop"}}
+                                    .dump());
+  register_alice.headers.emplace_back("authorization", "Bearer fxs_" + alice_session);
+  auto registered = fixture.service->handle(register_alice, {"v1", "account", "device"});
+  CHECK(registered.has_value());
+  CHECK_EQ(registered->status, 200);
+
+  const auto bob_login = nlohmann::json::parse(login(fixture, "verifier-bob", "secret", "bob"));
+  const std::string bob_session = session_id(bob_login["session_token"]);
+  auto register_bob = request(http::Method::Post, "/v1/account/device",
+                              nlohmann::json{{"id", "shared-device"}, {"name", "bob browser"}, {"type", "desktop"}}
+                                  .dump());
+  register_bob.headers.emplace_back("authorization", "Bearer fxs_" + bob_session);
+  auto conflict = fixture.service->handle(register_bob, {"v1", "account", "device"});
+  CHECK(conflict.has_value());
+  CHECK_EQ(conflict->status, 400);
+
+  auto list_alice = request(http::Method::Get, "/v1/account/devices");
+  list_alice.headers.emplace_back("authorization", "Bearer fxs_" + alice_session);
+  auto listed = fixture.service->handle(list_alice, {"v1", "account", "devices"});
+  CHECK(listed.has_value());
+  const auto devices = nlohmann::json::parse(listed->body);
+  CHECK_EQ(devices.size(), std::size_t{1});
+  CHECK_EQ(devices[0]["name"], "alice browser");
+}
+
+SYNC_TEST(fxa, destroying_a_session_revokes_tokens_and_devices) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto login_body = nlohmann::json::parse(login(fixture, verifier));
+
+  auto token = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                               nlohmann::json{{"grant_type", "authorization_code"},
+                                                              {"code", login_body["code"]},
+                                                              {"client_id", "5882386c6d801776"},
+                                                              {"code_verifier", verifier}}
+                                                   .dump()),
+                                       {"v1", "oauth", "token"});
+  CHECK(token.has_value());
+  CHECK_EQ(token->status, 200);
+  const auto token_body = nlohmann::json::parse(token->body);
+  const std::string access = token_body["access_token"];
+  const std::string refresh = token_body["refresh_token"];
+
+  auto register_device =
+      request(http::Method::Post, "/v1/account/device",
+              nlohmann::json{{"id", "device-1"}, {"name", "browser"}, {"type", "desktop"}}.dump());
+  register_device.headers.emplace_back("authorization", "Bearer " + refresh);
+  CHECK_EQ(fixture.service->handle(register_device, {"v1", "account", "device"})->status, 200);
+
+  auto destroy_request = request(http::Method::Post, "/v1/session/destroy");
+  destroy_request.headers.emplace_back("authorization", "Bearer " + refresh);
+  auto destroyed = fixture.service->handle(destroy_request, {"v1", "session", "destroy"});
+  CHECK(destroyed.has_value());
+  CHECK_EQ(destroyed->status, 200);
+
+  auto profile_request = request(http::Method::Get, "/v1/profile");
+  profile_request.headers.emplace_back("authorization", "Bearer " + access);
+  auto profile = fixture.service->handle(profile_request, {"v1", "profile"});
+  CHECK(profile.has_value());
+  CHECK_EQ(profile->status, 401);
+
+  // A new sign-in must not see the device registered by the destroyed session.
+  const auto new_login = nlohmann::json::parse(login(fixture, "verifier-two"));
+  const std::string new_session = session_id(new_login["session_token"]);
+  auto list = request(http::Method::Get, "/v1/account/devices");
+  list.headers.emplace_back("authorization", "Bearer fxs_" + new_session);
+  auto listed = fixture.service->handle(list, {"v1", "account", "devices"});
+  CHECK(listed.has_value());
+  CHECK_EQ(nlohmann::json::parse(listed->body).size(), std::size_t{0});
+}
+
+SYNC_TEST(fxa, expired_sessions_are_rejected) {
+  Fixture fixture;
+  const auto login_body = nlohmann::json::parse(login(fixture, "verifier"));
+  const std::string id = session_id(login_body["session_token"]);
+
+  sqlite3 *db = nullptr;
+  CHECK_EQ(sqlite3_open(fixture.path.c_str(), &db), SQLITE_OK);
+  const std::string sql = "UPDATE sessions SET created_at = " +
+                          std::to_string(static_cast<long>(std::time(nullptr)) - 31 * 24 * 3600) +
+                          " WHERE id = '" + id + "'";
+  CHECK_EQ(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+  sqlite3_close(db);
+
+  auto status_request = request(http::Method::Get, "/v1/session/status");
+  status_request.headers.emplace_back("authorization", "Bearer fxs_" + id);
+  auto status = fixture.service->handle(status_request, {"v1", "session", "status"});
+  CHECK(status.has_value());
+  CHECK_EQ(status->status, 401);
+}
+
+SYNC_TEST(fxa, key_ids_are_consistent) {
+  Fixture fixture;
+  auto cli_login = fixture.service->handle(
+      request(http::Method::Post, "/fxa/cli-login",
+              nlohmann::json{{"username", "alice"}, {"password", "hunter2"}}.dump()),
+      {"fxa", "cli-login"});
+  CHECK(cli_login.has_value());
+  CHECK_EQ(cli_login->status, 200);
+  const auto cli_body = nlohmann::json::parse(cli_login->body);
+  const std::string key_id = cli_body["key_id"];
+  CHECK_EQ(key_id.empty(), false);
+
+  // The scoped-key JWE kid must match the key_id returned by the CLI login.
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto challenge = codec::base64url_encode_nopad(crypto::sha256(verifier));
+  auto keypair = jwe::generate_keypair();
+  CHECK(keypair.has_value());
+  const auto keys_jwk = codec::base64url_encode_nopad(crypto::as_bytes(keypair->public_jwk));
+  auto login_response = fixture.service->handle(
+      request(http::Method::Post, "/fxa/login", form_body(challenge, keys_jwk)), {"fxa", "login"});
+  CHECK(login_response.has_value());
+  CHECK_EQ(login_response->status, 200);
+  const std::string code = nlohmann::json::parse(login_response->body)["code"];
+  auto token = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                               nlohmann::json{{"grant_type", "authorization_code"},
+                                                              {"code", code},
+                                                              {"client_id", "5882386c6d801776"},
+                                                              {"code_verifier", verifier}}
+                                                   .dump()),
+                                       {"v1", "oauth", "token"});
+  CHECK(token.has_value());
+  CHECK_EQ(token->status, 200);
+  auto decrypted = jwe::decrypt(nlohmann::json::parse(token->body)["keys_jwe"].get<std::string>(),
+                                keypair->private_jwk);
+  CHECK(decrypted.has_value());
+  const auto scoped = nlohmann::json::parse(*decrypted);
+  CHECK_EQ(scoped["https://identity.mozilla.com/apps/oldsync"]["kid"], key_id);
+
+  // The token server's fxa_kid must match as well.
+  auto token_request = request(http::Method::Get, "/1.0/sync/1.5");
+  token_request.headers.emplace_back("authorization", "Bearer " + cli_body["access_token"].get<std::string>());
+  auto issued = fixture.service->handle(token_request, {"1.0", "sync", "1.5"});
+  CHECK(issued.has_value());
+  CHECK_EQ(issued->status, 200);
+  const auto signing = crypto::hkdf_sha256(crypto::as_bytes(fixture.settings.master_secret), {},
+                                           crypto::as_bytes("services.mozilla.com/tokenlib/v1/signing"));
+  auto payload =
+      hawk::extract_payload(nlohmann::json::parse(issued->body)["id"].get<std::string>(),
+                            crypto::as_string_view(signing), 0);
+  CHECK(payload.has_value());
+  CHECK_EQ(payload->fxa_kid, key_id);
+}
+
+SYNC_TEST(fxa, token_server_requires_oldsync_scope) {
+  Fixture fixture;
+  const auto login_body = nlohmann::json::parse(login(fixture, "verifier"));
+  const std::string uid = login_body["uid"];
+
+  const auto insert_token = [&](const std::string &token, const std::string &scope) {
+    const std::string hash = crypto::sha256_hex(token);
+    const std::string now = std::to_string(static_cast<long>(std::time(nullptr)));
+    const std::string expires = std::to_string(static_cast<long>(std::time(nullptr)) + 3600);
+    const std::string sql =
+        "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, created_at, expires_at, session_id) "
+        "VALUES('" + hash + "','" + uid + "','5882386c6d801776','" + scope + "','access'," + now + "," + expires +
+        ",'')";
+    sqlite3 *db = nullptr;
+    CHECK_EQ(sqlite3_open(fixture.path.c_str(), &db), SQLITE_OK);
+    CHECK_EQ(sqlite3_exec(db, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK);
+    sqlite3_close(db);
+  };
+
+  insert_token("profile-only-token", "profile");
+  auto rejected = request(http::Method::Get, "/1.0/sync/1.5");
+  rejected.headers.emplace_back("authorization", "Bearer profile-only-token");
+  auto rejected_response = fixture.service->handle(rejected, {"1.0", "sync", "1.5"});
+  CHECK(rejected_response.has_value());
+  CHECK_EQ(rejected_response->status, 401);
+
+  insert_token("oldsync-token", "https://identity.mozilla.com/apps/oldsync");
+  auto accepted = request(http::Method::Get, "/1.0/sync/1.5");
+  accepted.headers.emplace_back("authorization", "Bearer oldsync-token");
+  auto accepted_response = fixture.service->handle(accepted, {"1.0", "sync", "1.5"});
+  CHECK(accepted_response.has_value());
+  CHECK_EQ(accepted_response->status, 200);
+}
+
+SYNC_TEST(fxa, fxa_credentials_requires_oldsync_scope) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto login_body = nlohmann::json::parse(login(fixture, verifier));
+
+  auto token = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                               nlohmann::json{{"grant_type", "authorization_code"},
+                                                              {"code", login_body["code"]},
+                                                              {"client_id", "5882386c6d801776"},
+                                                              {"code_verifier", verifier}}
+                                                   .dump()),
+                                       {"v1", "oauth", "token"});
+  CHECK(token.has_value());
+  CHECK_EQ(token->status, 200);
+  const std::string refresh = nlohmann::json::parse(token->body)["refresh_token"];
+
+  auto request_credentials = request(http::Method::Post, "/v1/oauth/token",
+                                     nlohmann::json{{"grant_type", "fxa-credentials"},
+                                                    {"client_id", "5882386c6d801776"},
+                                                    {"scope", ""}}
+                                         .dump());
+  request_credentials.headers.emplace_back("authorization", "Bearer " + refresh);
+  auto rejected = fixture.service->handle(request_credentials, {"v1", "oauth", "token"});
+  CHECK(rejected.has_value());
+  CHECK_EQ(rejected->status, 400);
+
+  auto valid_request = request(http::Method::Post, "/v1/oauth/token",
+                               nlohmann::json{{"grant_type", "fxa-credentials"},
+                                              {"client_id", "5882386c6d801776"},
+                                              {"scope", "https://identity.mozilla.com/apps/oldsync"}}
+                                   .dump());
+  valid_request.headers.emplace_back("authorization", "Bearer " + refresh);
+  auto accepted = fixture.service->handle(valid_request, {"v1", "oauth", "token"});
+  CHECK(accepted.has_value());
+  CHECK_EQ(accepted->status, 200);
 }
