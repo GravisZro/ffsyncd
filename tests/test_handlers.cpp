@@ -156,7 +156,7 @@ SYNC_TEST(handlers, heartbeat_and_version) {
 
   auto version = fixture.app->handle(fixture.request(kAliceUid, http::Method::Get, "/__version__", {}, {}, {}, false));
   CHECK_EQ(version.status, 200);
-  CHECK_EQ(body_json(version)["version"], "0.1.0");
+  CHECK_EQ(body_json(version)["version"], "0.2.0");
 }
 
 SYNC_TEST(handlers, unknown_route_is_404) {

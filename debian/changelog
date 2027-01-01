@@ -1,3 +1,14 @@
+ffsyncd (0.2.0) unstable; urgency=medium
+
+  * Remove the unused OpenID discovery endpoint; only the FxA-specific
+    fxa-client-configuration document is served.
+  * Security and protocol hardening from the source review: PKCE/client/scope
+    checks, transactional OAuth code exchange, session expiry and revocation,
+    HAWK payload-hash and replay protection, bounded throttling, server-side
+    batch limits, atomic socket creation, and packaging secret permissions.
+
+ -- ffsyncd maintainers <maintainers@example.com>  Fri, 01 Jan 2027 19:56:59 +0000
+
 ffsyncd (0.1.0) unstable; urgency=medium
 
   * Initial Debian packaging.

@@ -3,7 +3,7 @@
 **Scope:** authentication and authorization design, the Firefox login flow, storage
 access control, cryptographic construction, transport/process hardening, deployment
 requirements, intentional non-goals, and security mechanisms added during the review
-cycle. Current as of commit `92e80b5`.
+cycle. Current as of v0.2.0.
 
 **Related documents:** `README.md` (usage and configuration), `SERVER_CONFIG.md`
 (web server and TLS setup), `CLIENT_CONFIG.md` (Firefox setup), `BUG_REPORT.md`
@@ -89,9 +89,10 @@ by regression tests (see §14 and `BUG_REPORT.md`).
   reflected into URLs.
 * IPv6 literals in `Host` headers are parsed correctly (`http::port_from_host` /
   `host_without_port`), including the no-port default case.
-* The advertised endpoints in `/.well-known/fxa-client-configuration`,
-  `/.well-known/openid-configuration`, and token-server responses use this origin.
-  Only implemented discovery endpoints are advertised (F37).
+* The advertised endpoints in `/.well-known/fxa-client-configuration` and
+  token-server responses use this origin. The OpenID/OIDC discovery endpoint is
+  intentionally not provided; only the FxA-specific configuration document is
+  served.
 
 ### 2.3 Assumptions and out-of-scope threats
 
@@ -397,7 +398,6 @@ and then verifies the request MAC (`hawk::authenticate`):
 | Endpoint | Method | Authentication | Notes |
 |---|---|---|---|
 | `/.well-known/fxa-client-configuration` | any handled GET | Public | Origin derived from validated request identity |
-| `/.well-known/openid-configuration` | GET | Public | Only implemented endpoints advertised |
 | `/` | GET | Public | Static sign-in page |
 | `/settings` | GET | Public | Static engine-selection page |
 | `/fxa/login` | POST | Linux password (PAM) + throttle + PKCE/client/redirect validation | Creates session + code; no cookies |
@@ -414,7 +414,9 @@ and then verifies the request MAC (`hawk::authenticate`):
 
 All FxA handlers enforce their HTTP method (405 otherwise). Unknown routes return
 404; unauthenticated/invalid FxA requests return `401` with a generic JSON error.
-Method checks were added across the FxA surface in review (F38).
+Method checks were added across the FxA surface in review (F38). No OpenID/OIDC
+discovery endpoint is served: `/.well-known/openid-configuration` is not routed
+and returns 404, since OpenID is not used by the login flow.
 
 Storage routes (`/1.5/{uid-or-username}/...`) accept HAWK or Basic; the content
 endpoints `GET /__heartbeat__`, `/__lbheartbeat__`, `/__version__` are public and
@@ -756,8 +758,8 @@ added during the two review passes (commits `dfc5da0`, `92e80b5`; details in
 * Duplicate conflicting headers treated as absent; server name/scheme/URL
   validation; IPv6 Host parsing; case-insensitive `Accept`; HAWK quoted escapes
   *(review)*.
-* FxA route method enforcement; OpenID discovery only lists implemented
-  endpoints *(review)*.
+* FxA route method enforcement; the unused OpenID/OIDC discovery endpoint was
+  removed (v0.2.0), leaving only the FxA-specific configuration document.
 * Packaged config secret kept in `root:ffsyncd 0640`, systemd hardening flags,
   dedicated service user/group and `shadow`/`ffsyncd` supplemental groups
   *(review)*.
@@ -796,9 +798,10 @@ deliberately minimal:
   session on `/v1/session/destroy`).
 * **No OAuth refresh-token rotation** (issued tokens are valid until expiry or
   explicit destruction); **no OAuth consent UI**, **no dynamic client
-  registration**, **no confidential-client secrets**, **no authorization or
-  introspection or JWKS endpoints** (unimplemented endpoints are not advertised
-  in OpenID discovery), and no full account-settings surface.
+  registration**, **no confidential-client secrets**, **no authorization,
+  introspection, JWKS, or OpenID discovery endpoints** (only the FxA-specific
+  `/.well-known/fxa-client-configuration` document is advertised), and no full
+  account-settings surface.
 * **No TLS in `ffsyncd`** and **no TCP/network listener**; TLS termination and
   HTTPS enforcement are delegated to the reverse proxy. Plain HTTP is only for
   local testing (`identity.fxaccounts.allowHttp`).

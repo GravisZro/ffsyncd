@@ -107,17 +107,11 @@ SYNC_TEST(fxa, config_and_page) {
   CHECK(alternate_config.has_value());
   CHECK_EQ(nlohmann::json::parse(alternate_config->body)["auth_server_base_url"], "https://sync.example.org:8443");
 
+  // OpenID discovery is not implemented; only the FxA-specific configuration
+  // document is served.
   auto openid = fixture.service->handle(request(http::Method::Get, "/.well-known/openid-configuration"),
                                         {".well-known", "openid-configuration"});
-  CHECK(openid.has_value());
-  CHECK_EQ(openid->status, 200);
-  const auto openid_body = nlohmann::json::parse(openid->body);
-  CHECK_EQ(openid_body["token_endpoint"], "https://sync.example.com/v1/oauth/token");
-  CHECK_EQ(openid_body["userinfo_endpoint"], "https://sync.example.com/v1/profile");
-  // Unimplemented endpoints must not be advertised.
-  CHECK(!openid_body.contains("authorization_endpoint"));
-  CHECK(!openid_body.contains("introspection_endpoint"));
-  CHECK(!openid_body.contains("jwks_uri"));
+  CHECK(!openid.has_value());
 
   auto page = fixture.service->handle(request(http::Method::Get, "/"), {});
   CHECK(page.has_value());

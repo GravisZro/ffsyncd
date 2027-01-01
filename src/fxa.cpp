@@ -895,9 +895,6 @@ std::optional<http::Response> FxaService::handle(const http::Request &request,
   if (segments.size() == 2 && segments[0] == ".well-known" && segments[1] == "fxa-client-configuration") {
     return handle_config(request);
   }
-  if (segments.size() == 2 && segments[0] == ".well-known" && segments[1] == "openid-configuration") {
-    return handle_openid_config(request);
-  }
   if (segments.empty()) {
     return handle_page(request);
   }
@@ -951,17 +948,6 @@ std::optional<http::Response> FxaService::handle_config(const http::Request &req
       {"auth_server_base_url", base_url},    {"oauth_server_base_url", base_url},
       {"profile_server_base_url", base_url}, {"sync_tokenserver_base_url", base_url},
       {"pairing_server_base_uri", base_url},
-  };
-  return http::Response::json(200, config);
-}
-
-std::optional<http::Response> FxaService::handle_openid_config(const http::Request &request) {
-  const std::string base_url = request.base_url();
-  // Only advertise endpoints that this server actually implements.
-  const nlohmann::json config{
-      {"issuer", base_url + "/"},
-      {"token_endpoint", base_url + "/v1/oauth/token"},
-      {"userinfo_endpoint", base_url + "/v1/profile"},
   };
   return http::Response::json(200, config);
 }

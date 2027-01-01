@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 
 project(ffsyncd
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Firefox Sync storage and FxA-compatible provider (C++23 FastCGI)"
     LANGUAGES CXX)
 

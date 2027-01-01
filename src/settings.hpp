@@ -62,7 +62,7 @@ struct Settings {
   bool require_collection_delete_confirmation = false;
 
   ServerLimits limits;
-  std::string version = "0.1.0";
+  std::string version = "0.2.0";
 
   [[nodiscard]] static Settings defaults();
   // Load a simple key=value configuration file. Only configuration-file
