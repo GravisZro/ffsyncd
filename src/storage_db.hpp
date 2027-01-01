@@ -37,7 +37,8 @@ struct GetBsosParams {
   std::optional<SyncTimestamp> newer;
   std::optional<SyncTimestamp> older;
   Sorting sort = Sorting::None;
-  std::optional<std::uint32_t> limit;
+  // -1 requests all records (Sync 1.5 "no limit"); positive values are page sizes.
+  std::optional<std::int64_t> limit;
   std::optional<Offset> offset;
   std::vector<std::string> ids;
   bool full = false;

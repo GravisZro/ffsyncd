@@ -21,6 +21,7 @@
 
 #include "auth.hpp"
 #include "errors.hpp"
+#include "hawk.hpp"
 #include "http.hpp"
 #include "settings.hpp"
 
@@ -60,6 +61,7 @@ private:
     std::string id;
     std::string key;
     std::string uid;
+    std::string token_hash;
   };
 
   [[nodiscard]] std::optional<http::Response> handle_config(const http::Request &);
@@ -101,6 +103,7 @@ private:
   std::shared_ptr<Authenticator> m_authenticator;
   std::shared_ptr<LoginThrottle> m_login_throttle;
   std::string m_path;
+  hawk::NonceCache m_nonce_cache;
 };
 
 } // namespace ffsync

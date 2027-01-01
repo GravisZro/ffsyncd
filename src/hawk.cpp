@@ -163,10 +163,45 @@ std::expected<Payload, ApiError> extract_payload(std::string_view id, std::strin
   return payload;
 }
 
+bool NonceCache::check_and_record(std::string_view id, std::string_view ts, std::string_view nonce,
+                                  std::int64_t now_seconds, std::int64_t window_seconds) const {
+  std::string key;
+  key.reserve(id.size() + ts.size() + nonce.size() + 2);
+  key.append(id);
+  key.push_back('\0');
+  key.append(ts);
+  key.push_back('\0');
+  key.append(nonce);
+
+  const std::int64_t expires = now_seconds + window_seconds;
+  std::lock_guard lock(m_mutex);
+  if (m_seen.size() >= kMaxEntries) {
+    for (auto iterator = m_seen.begin(); iterator != m_seen.end();) {
+      if (iterator->second <= now_seconds) {
+        iterator = m_seen.erase(iterator);
+      } else {
+        ++iterator;
+      }
+    }
+    if (m_seen.size() >= kMaxEntries) {
+      return false;
+    }
+  }
+  auto [iterator, inserted] = m_seen.emplace(std::move(key), expires);
+  if (inserted) {
+    return true;
+  }
+  if (iterator->second <= now_seconds) {
+    iterator->second = expires;
+    return true;
+  }
+  return false;
+}
+
 std::expected<Payload, ApiError> authenticate(std::string_view header_value, std::string_view method,
                                               std::string_view host, std::uint16_t port, std::string_view resource,
                                               std::string_view master_secret, std::int64_t now_seconds,
-                                              std::int64_t leeway_seconds) {
+                                              std::int64_t leeway_seconds, const NonceCache *nonce_cache) {
   auto header = parse_header(header_value);
   if (!header.has_value()) {
     return std::unexpected(header.error());
@@ -180,7 +215,7 @@ std::expected<Payload, ApiError> authenticate(std::string_view header_value, std
 
   const auto timestamp = parse_int(header->ts);
   if (!timestamp.has_value() || *timestamp > now_seconds + leeway_seconds ||
-      *timestamp + leeway_seconds < now_seconds) {
+      *timestamp < now_seconds - leeway_seconds) {
     return std::unexpected(ApiError::unauthorized("stale timestamp"));
   }
 
@@ -207,6 +242,10 @@ std::expected<Payload, ApiError> authenticate(std::string_view header_value, std
   const auto actual = codec::base64_decode(header->mac);
   if (!actual.has_value() || !crypto::constant_time_equal(mac, *actual)) {
     return std::unexpected(ApiError::unauthorized("invalid mac"));
+  }
+  if (nonce_cache != nullptr &&
+      !nonce_cache->check_and_record(header->id, header->ts, header->nonce, now_seconds, leeway_seconds)) {
+    return std::unexpected(ApiError::unauthorized("replayed nonce"));
   }
   return payload;
 }

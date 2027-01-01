@@ -330,6 +330,9 @@ std::expected<std::string, std::string> decrypt(std::string_view compact_jwe, st
   if (!header_bytes.has_value() || !iv.has_value() || !ciphertext.has_value() || !tag.has_value()) {
     return std::unexpected("malformed JWE encoding");
   }
+  if (iv->size() != kIvLength || tag->size() != kTagLength) {
+    return std::unexpected("invalid JWE IV or authentication tag length");
+  }
 
   const auto header = nlohmann::json::parse(crypto::as_string_view(*header_bytes), nullptr, false);
   if (header.is_discarded() || header.value("alg", "") != "ECDH-ES" || header.value("enc", "") != "A256GCM" ||

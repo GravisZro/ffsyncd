@@ -229,6 +229,12 @@ http::Request to_http_request(const CgiRequest &request) {
     result.scheme = "https";
   }
   result.server_name = get("SERVER_NAME").value_or("localhost");
+  if (!http::is_valid_server_name(result.server_name)) {
+    result.server_name = "localhost";
+  }
+  if (!http::is_valid_server_scheme(result.scheme)) {
+    result.scheme = "http";
+  }
   if (const auto port = get("SERVER_PORT"); port.has_value()) {
     std::uint32_t value = 0;
     const auto parsed = std::from_chars(port->data(), port->data() + port->size(), value);
@@ -270,9 +276,12 @@ http::Request to_http_request(const CgiRequest &request) {
   }
 
   if (result.header("host") == std::nullopt) {
-    std::string host = get("SERVER_NAME").value_or("localhost");
-    if (const auto port = get("SERVER_PORT"); port.has_value() && *port != "80" && *port != "443") {
-      host += ":" + *port;
+    std::string host = result.server_name;
+    const bool default_port = result.server_port == 0 ||
+                              ((result.scheme == "https" && result.server_port == 443) ||
+                               (result.scheme != "https" && result.server_port == 80));
+    if (!default_port) {
+      host += ":" + std::to_string(result.server_port);
     }
     result.headers.emplace_back("host", std::move(host));
   }
@@ -365,7 +374,8 @@ std::expected<void, std::string> Server::bind() {
 }
 
 void Server::serve() {
-  if (m_listen_fd.load() < 0) {
+  const int listen_fd = m_listen_fd.load();
+  if (listen_fd < 0) {
     return;
   }
 
@@ -388,11 +398,8 @@ void Server::serve() {
     }
 
     pollfd descriptor{};
-    descriptor.fd = m_listen_fd.load();
+    descriptor.fd = listen_fd;
     descriptor.events = POLLIN;
-    if (descriptor.fd < 0) {
-      break;
-    }
     const int ready = ::poll(&descriptor, 1, 500);
     if (ready < 0) {
       if (errno == EINTR) {
@@ -404,7 +411,7 @@ void Server::serve() {
       continue;
     }
 
-    const int accepted = ::accept(m_listen_fd.load(), nullptr, nullptr);
+    const int accepted = ::accept(listen_fd, nullptr, nullptr);
     if (accepted < 0) {
       continue;
     }
@@ -516,7 +523,7 @@ void Server::handle_connection(Connection connection) {
 
       switch (header->type) {
       case RecordType::BeginRequest:
-        if (content.size() < 3) {
+        if (content.size() < 3 || have_begin) {
           ::close(connection.fd);
           return;
         }
@@ -532,6 +539,11 @@ void Server::handle_connection(Connection connection) {
         break;
 
       case RecordType::Params:
+        if (!have_begin || header->request_id != request_id) {
+          // Never merge parameters from a different request on a multiplexed
+          // connection.
+          break;
+        }
         if (!content.empty()) {
           auto decoded = decode_nv_pairs(content);
           if (!decoded.has_value()) {
@@ -545,6 +557,9 @@ void Server::handle_connection(Connection connection) {
         break;
 
       case RecordType::Stdin:
+        if (!have_begin || header->request_id != request_id) {
+          break;
+        }
         if (content.empty()) {
           stdin_complete = true;
           break;
@@ -560,8 +575,13 @@ void Server::handle_connection(Connection connection) {
         break;
 
       case RecordType::AbortRequest:
-        ::close(connection.fd);
-        return;
+        // An abort only applies to the request it names; another request's
+        // abort must not tear down this one.
+        if (have_begin && header->request_id == request_id) {
+          ::close(connection.fd);
+          return;
+        }
+        break;
 
       default:
         break;

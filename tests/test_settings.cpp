@@ -146,3 +146,18 @@ SYNC_TEST(settings, config_file_missing_is_an_error) {
       Settings::from_config_file((std::filesystem::temp_directory_path() / "ffsyncd-does-not-exist.conf").string());
   CHECK(!settings.has_value());
 }
+
+SYNC_TEST(settings, config_file_rejects_out_of_range_values) {
+  {
+    TempConfig config("master_secret = secret\nmax_post_bytes = 4294967296\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+  {
+    TempConfig config("master_secret = secret\nworker_threads = 100000\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+  {
+    TempConfig config("master_secret = secret\nfastcgi_socket_mode = 755junk\n");
+    CHECK(!Settings::from_config_file(config.path()).has_value());
+  }
+}

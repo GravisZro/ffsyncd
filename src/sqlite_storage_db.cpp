@@ -28,6 +28,23 @@ static constexpr std::int64_t kDefaultLimit = 10000;
 static constexpr std::int64_t kTombstoneCollection = 0;
 static constexpr std::int64_t kFirstCustomCollectionId = 101;
 
+// SQLite treats LIMIT -1 as "no limit"; fetch one extra row to detect a next page.
+static std::int64_t fetch_limit(std::int64_t limit) {
+  if (limit < 0) {
+    return -1;
+  }
+  return limit == std::numeric_limits<std::int64_t>::max() ? limit : limit + 1;
+}
+
+static bool batch_expired(std::int64_t batch, std::int64_t now) {
+  // An id this far in the future cannot have been issued by this server; treat
+  // it as expired rather than letting the addition below overflow.
+  if (batch > std::numeric_limits<std::int64_t>::max() - kBatchLifetime) {
+    return true;
+  }
+  return batch + kBatchLifetime < now;
+}
+
 class StorageSqliteError : public std::runtime_error {
 public:
   using std::runtime_error::runtime_error;
@@ -267,6 +284,9 @@ public:
       exec(db(), for_write ? "BEGIN IMMEDIATE" : "BEGIN DEFERRED");
       in_transaction_ = true;
       write_transaction_ = for_write;
+      if (for_write) {
+        purge_expired_batches();
+      }
       return {};
     });
   }
@@ -481,8 +501,8 @@ public:
       std::vector<BindValue> bindings;
       append_filters(params, sql, bindings);
 
-      const std::int64_t limit = params.limit.has_value() ? static_cast<std::int64_t>(*params.limit) : kDefaultLimit;
-      const std::int64_t fetch = limit > 0 ? limit + 1 : 0;
+      const std::int64_t limit = params.limit.value_or(kDefaultLimit);
+      const std::int64_t fetch = fetch_limit(limit);
       sql += " ORDER BY ";
       sql += order_clause(params.sort);
       sql += " LIMIT ? OFFSET ?";
@@ -560,10 +580,11 @@ public:
     return guard([&]() -> std::expected<SyncTimestamp, DbError> {
       const std::int64_t collection_id = require_collection_id(collection);
       StorageStatement statement(db(), "SELECT modified FROM bso "
-                                       "WHERE userid = ? AND collection = ? AND id = ?");
+                                       "WHERE userid = ? AND collection = ? AND id = ? AND ttl > ?");
       statement.bind_int(1, static_cast<std::int64_t>(user_id));
       statement.bind_int(2, collection_id);
       statement.bind_text(3, id);
+      statement.bind_int(4, m_timestamp.as_i64());
       if (!statement.next()) {
         return SyncTimestamp::zero();
       }
@@ -655,7 +676,7 @@ public:
                                               const std::string &batch_id) override {
     return guard([&]() -> std::expected<bool, DbError> {
       const std::int64_t decoded = decode_batch_id(batch_id);
-      if (decoded + kBatchLifetime < m_timestamp.as_i64()) {
+      if (batch_expired(decoded, m_timestamp.as_i64())) {
         return false;
       }
       const std::int64_t collection_id = require_collection_id(collection);
@@ -695,6 +716,9 @@ public:
   std::expected<SyncTimestamp, DbError> commit_batch(std::uint64_t user_id, const std::string &collection,
                                                      const std::string &batch_id) override {
     return guard([&]() -> std::expected<SyncTimestamp, DbError> {
+      if (!validate_batch_inner(user_id, collection, batch_id)) {
+        throw StorageDbFailure(DbError::batch_not_found());
+      }
       const std::int64_t decoded = decode_batch_id(batch_id);
       const std::int64_t collection_id = require_collection_id(collection);
       const std::int64_t now = m_timestamp.as_i64();
@@ -988,8 +1012,8 @@ private:
     std::vector<BindValue> bindings;
     append_filters(params, sql, bindings);
 
-    const std::int64_t limit = params.limit.has_value() ? static_cast<std::int64_t>(*params.limit) : kDefaultLimit;
-    const std::int64_t fetch = limit > 0 ? limit + 1 : 0;
+    const std::int64_t limit = params.limit.value_or(kDefaultLimit);
+    const std::int64_t fetch = fetch_limit(limit);
     sql += " ORDER BY ";
     sql += order_clause(params.sort);
     sql += " LIMIT ? OFFSET ?";
@@ -1047,7 +1071,7 @@ private:
 
   bool validate_batch_inner(std::uint64_t user_id, const std::string &collection, const std::string &batch_id) {
     const std::int64_t decoded = decode_batch_id(batch_id);
-    if (decoded + kBatchLifetime < m_timestamp.as_i64()) {
+    if (batch_expired(decoded, m_timestamp.as_i64())) {
       return false;
     }
     const std::int64_t collection_id = require_collection_id(collection);
@@ -1125,6 +1149,17 @@ private:
     StorageStatement items(db(), "DELETE FROM batch_upload_items WHERE batch = ? AND userid = ?");
     items.bind_int(1, batch_id);
     items.bind_int(2, static_cast<std::int64_t>(user_id));
+    items.execute();
+  }
+
+  void purge_expired_batches() {
+    const std::int64_t cutoff = m_timestamp.as_i64() - kBatchLifetime;
+    StorageStatement uploads(db(), "DELETE FROM batch_uploads WHERE batch < ?");
+    uploads.bind_int(1, cutoff);
+    uploads.execute();
+
+    StorageStatement items(db(), "DELETE FROM batch_upload_items WHERE batch < ?");
+    items.bind_int(1, cutoff);
     items.execute();
   }
 

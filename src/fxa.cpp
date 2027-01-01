@@ -28,6 +28,7 @@
 namespace ffsync {
 
 static constexpr std::int64_t kCodeLifetime = 600;
+static constexpr std::int64_t kHawkLeewaySeconds = 60;
 static constexpr std::int64_t kAccessTokenLifetime = 6 * 60 * 60;
 static constexpr std::int64_t kRefreshTokenLifetime = 30 * 24 * 60 * 60;
 static constexpr std::string_view kOldSyncScope = "https://identity.mozilla.com/apps/oldsync";
@@ -85,6 +86,29 @@ static void exec(sqlite3 *db, std::string_view sql) {
     throw FxaSqliteError(message);
   }
 }
+
+class FxaTransaction {
+public:
+  explicit FxaTransaction(sqlite3 *db) : m_db(db) { exec(m_db, "BEGIN IMMEDIATE"); }
+  FxaTransaction(const FxaTransaction &) = delete;
+  FxaTransaction &operator=(const FxaTransaction &) = delete;
+  ~FxaTransaction() {
+    if (m_active) {
+      try {
+        exec(m_db, "ROLLBACK");
+      } catch (...) {
+      }
+    }
+  }
+  void commit() {
+    exec(m_db, "COMMIT");
+    m_active = false;
+  }
+
+private:
+  sqlite3 *m_db = nullptr;
+  bool m_active = true;
+};
 
 class FxaStatement {
 public:
@@ -196,6 +220,20 @@ static http::Response fxa_error(int status, int errno_value, std::string message
 }
 
 static http::Response unauthorized() { return fxa_error(401, 110, "Unauthorized"); }
+
+static bool is_valid_pkce_challenge(std::string_view challenge) {
+  // BASE64URL(SHA256(verifier)) without padding is always 43 characters.
+  if (challenge.size() != 43) {
+    return false;
+  }
+  return std::all_of(challenge.begin(), challenge.end(), [](unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+  });
+}
+
+static std::string email_domain_for(const http::Request &request) {
+  return http::is_valid_server_name(request.server_name) ? request.server_name : "localhost";
+}
 
 static http::Response login_rate_limited(std::chrono::seconds retry_after) {
   auto response = http::Response::json(429, nlohmann::json{{"code", 429},
@@ -566,8 +604,8 @@ std::expected<std::optional<FxaService::Session>, DbError> FxaService::session_b
     if (!select.next()) {
       return std::optional<Session>{};
     }
-    return std::optional<Session>(
-        Session{.id = select.column_text(0), .key = select.column_text(1), .uid = select.column_text(2)});
+    return std::optional<Session>(Session{
+        .id = select.column_text(0), .key = select.column_text(1), .uid = select.column_text(2), .token_hash = {}});
   });
 }
 
@@ -586,14 +624,15 @@ FxaService::authenticate_session(const http::Request &request) {
     // fxa-client authenticates device registration and fxa-credentials
     // token requests with the OAuth refresh token as a bearer token.
     FxaConnection connection = open_connection(m_path, true);
+    const std::string hash = token_hash(bearer);
     FxaStatement select(connection.db, "SELECT uid FROM oauth_tokens WHERE token_hash = ? "
                                        "AND kind = 'refresh' AND expires_at > ?");
-    select.bind_text(1, token_hash(bearer));
+    select.bind_text(1, hash);
     select.bind_int(2, now_seconds());
     if (!select.next()) {
       return std::optional<Session>{};
     }
-    return std::optional<Session>(Session{.id = "", .key = "", .uid = select.column_text(0)});
+    return std::optional<Session>(Session{.id = "", .key = "", .uid = select.column_text(0), .token_hash = hash});
   }
 
   if (header->starts_with("Hawk ")) {
@@ -621,10 +660,13 @@ FxaService::authenticate_session(const http::Request &request) {
     if (!request.query.empty()) {
       resource += "?" + request.query;
     }
-    const auto timestamp = parsed->ts;
     std::int64_t ts = 0;
-    const auto result = std::from_chars(timestamp.data(), timestamp.data() + timestamp.size(), ts);
-    if (result.ec != std::errc{} || result.ptr != timestamp.data() + timestamp.size()) {
+    const auto result = std::from_chars(parsed->ts.data(), parsed->ts.data() + parsed->ts.size(), ts);
+    if (result.ec != std::errc{} || result.ptr != parsed->ts.data() + parsed->ts.size()) {
+      return std::optional<Session>{};
+    }
+    const std::int64_t now = now_seconds();
+    if (ts > now + kHawkLeewaySeconds || ts < now - kHawkLeewaySeconds) {
       return std::optional<Session>{};
     }
     std::string normalized = "hawk.1.header\n";
@@ -634,6 +676,9 @@ FxaService::authenticate_session(const http::Request &request) {
     const auto mac = crypto::hmac_sha256(*key_bytes, crypto::as_bytes(normalized));
     const auto actual = codec::base64_decode(parsed->mac);
     if (!actual.has_value() || !crypto::constant_time_equal(mac, *actual)) {
+      return std::optional<Session>{};
+    }
+    if (!m_nonce_cache.check_and_record(parsed->id, parsed->ts, parsed->nonce, now, kHawkLeewaySeconds)) {
       return std::optional<Session>{};
     }
     return session;
@@ -835,21 +880,27 @@ std::optional<http::Response> FxaService::handle_login(const http::Request &requ
     m_login_throttle->record_success(ip);
   }
 
-  const std::string email_domain = request.server_name.empty() ? "localhost" : request.server_name;
+  const std::string email_domain = email_domain_for(request);
   auto account = account_for(identity->username, identity->uid, email_domain);
   if (!account.has_value()) {
     return fxa_error(500, 999, "Account lookup failed");
-  }
-  auto session_token = create_session(account->uid);
-  if (!session_token.has_value()) {
-    return fxa_error(500, 999, "Session creation failed");
   }
 
   const std::string client_id(field(fields, "client_id"));
   const std::string scope(field(fields, "scope"));
   const std::string state(field(fields, "state"));
   const std::string challenge(field(fields, "code_challenge"));
+  const std::string challenge_method(field(fields, "code_challenge_method"));
   const std::string keys_jwk(field(fields, "keys_jwk"));
+
+  if (!is_valid_pkce_challenge(challenge) || challenge_method != "S256") {
+    return fxa_error(400, 108, "Missing or invalid PKCE challenge");
+  }
+
+  auto session_token = create_session(account->uid);
+  if (!session_token.has_value()) {
+    return fxa_error(500, 999, "Session creation failed");
+  }
 
   auto code =
       create_code(account->uid, client_id.empty() ? m_settings.fxa_client_id : client_id, scope, challenge, keys_jwk);
@@ -904,7 +955,7 @@ std::optional<http::Response> FxaService::handle_cli_login(const http::Request &
     m_login_throttle->record_success(ip);
   }
 
-  const std::string email_domain = request.server_name.empty() ? "localhost" : request.server_name;
+  const std::string email_domain = email_domain_for(request);
   auto account = account_for(identity->username, identity->uid, email_domain);
   if (!account.has_value()) {
     return fxa_error(500, 999, "Account lookup failed");
@@ -958,6 +1009,7 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
     }
 
     FxaConnection connection = open_connection(m_path, true);
+    FxaTransaction transaction(connection.db);
     FxaStatement select(connection.db, "SELECT uid, client_id, scope, code_challenge, keys_jwk, created_at, used "
                                        "FROM oauth_codes WHERE code = ?");
     select.bind_text(1, code);
@@ -972,21 +1024,23 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
     const std::int64_t created_at = select.column_int64(5);
     const bool used = select.column_int64(6) != 0;
 
-    if (used || created_at + kCodeLifetime < now_seconds()) {
+    if (used || created_at < now_seconds() - kCodeLifetime) {
       return fxa_error(400, 107, "Expired code");
     }
     if (stored_client != client_id) {
       return fxa_error(400, 103, "Incorrect client id");
     }
-    if (!challenge.empty()) {
-      const auto digest = crypto::sha256(verifier);
-      if (codec::base64url_encode_nopad(digest) != challenge) {
-        return fxa_error(400, 109, "Invalid code verifier");
-      }
+    if (!is_valid_pkce_challenge(challenge) || verifier.empty() ||
+        codec::base64url_encode_nopad(crypto::sha256(verifier)) != challenge) {
+      return fxa_error(400, 109, "Invalid code verifier");
     }
-    FxaStatement mark(connection.db, "UPDATE oauth_codes SET used = 1 WHERE code = ?");
+    FxaStatement mark(connection.db, "UPDATE oauth_codes SET used = 1 WHERE code = ? AND used = 0");
     mark.bind_text(1, code);
     mark.execute();
+    if (sqlite3_changes(connection.db) != 1) {
+      return fxa_error(400, 107, "Expired code");
+    }
+    transaction.commit();
 
     auto access = issue_access_token(uid, client_id, scope);
     auto refresh = issue_refresh_token(uid, client_id, scope);
@@ -1019,7 +1073,7 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
       return fxa_error(400, 108, "Missing parameters");
     }
     FxaConnection connection = open_connection(m_path, true);
-    FxaStatement select(connection.db, "SELECT uid, scope FROM oauth_tokens WHERE token_hash = ? "
+    FxaStatement select(connection.db, "SELECT uid, client_id, scope FROM oauth_tokens WHERE token_hash = ? "
                                        "AND kind = 'refresh' AND expires_at > ?");
     select.bind_text(1, token_hash(refresh));
     select.bind_int(2, now_seconds());
@@ -1027,8 +1081,12 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
       return fxa_error(400, 108, "Invalid refresh token");
     }
     const std::string uid = select.column_text(0);
-    const std::string scope = select.column_text(1);
-    auto access = issue_access_token(uid, client_id, scope);
+    const std::string stored_client = select.column_text(1);
+    const std::string scope = select.column_text(2);
+    if (stored_client != client_id) {
+      return fxa_error(400, 103, "Incorrect client id");
+    }
+    auto access = issue_access_token(uid, stored_client, scope);
     if (!access.has_value()) {
       return fxa_error(500, 999, "Token creation failed");
     }
@@ -1082,9 +1140,15 @@ std::optional<http::Response> FxaService::handle_session_destroy(const http::Req
     return unauthorized();
   }
   FxaConnection connection = open_connection(m_path, true);
-  FxaStatement remove(connection.db, "DELETE FROM sessions WHERE id = ?");
-  remove.bind_text(1, (*session)->id);
-  remove.execute();
+  if (!(*session)->token_hash.empty()) {
+    FxaStatement remove(connection.db, "DELETE FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'");
+    remove.bind_text(1, (*session)->token_hash);
+    remove.execute();
+  } else {
+    FxaStatement remove(connection.db, "DELETE FROM sessions WHERE id = ?");
+    remove.bind_text(1, (*session)->id);
+    remove.execute();
+  }
   return http::Response::json(200, nlohmann::json::object());
 }
 

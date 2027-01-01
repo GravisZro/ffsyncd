@@ -81,17 +81,42 @@ Method method_from_string(std::string_view text) {
 
 std::optional<std::string> Request::header(std::string_view name) const {
   const std::string lowered = to_lower(name);
+  const std::string *found = nullptr;
   for (const auto &[header_name, value] : headers) {
-    if (header_name == lowered) {
-      return value;
+    if (to_lower(header_name) != lowered) {
+      continue;
     }
+    if (found != nullptr && *found != value) {
+      // Conflicting duplicate headers are ambiguous. Acting on an arbitrary
+      // one (for example one of two Authorization values) is unsafe, so treat
+      // the header as absent.
+      return std::nullopt;
+    }
+    found = &value;
   }
-  return std::nullopt;
+  if (found == nullptr) {
+    return std::nullopt;
+  }
+  return *found;
+}
+
+bool is_valid_server_scheme(std::string_view scheme) { return scheme == "http" || scheme == "https"; }
+
+bool is_valid_server_name(std::string_view name) {
+  if (name.empty() || name.size() > 255) {
+    return false;
+  }
+  // Hostnames, IPv4 literals and bracketed/plain IPv6 literals. Reject
+  // separators and quoting characters that could break out of a URL or a
+  // JSON string.
+  return std::all_of(name.begin(), name.end(), [](unsigned char c) {
+    return std::isalnum(c) != 0 || c == '.' || c == '-' || c == '_' || c == ':' || c == '[' || c == ']';
+  });
 }
 
 std::string Request::base_url() const {
-  const std::string proto = scheme.empty() ? "http" : scheme;
-  const std::string host = server_name.empty() ? "localhost" : server_name;
+  const std::string proto = is_valid_server_scheme(scheme) ? scheme : "http";
+  const std::string host = is_valid_server_name(server_name) ? server_name : "localhost";
   const bool default_port =
       server_port == 0 || (proto == "http" && server_port == 80) || (proto == "https" && server_port == 443);
   return proto + "://" + host + (default_port ? "" : ":" + std::to_string(server_port));

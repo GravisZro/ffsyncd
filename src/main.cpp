@@ -15,9 +15,9 @@
 #include "server.hpp"
 #include "settings.hpp"
 
-static volatile std::sig_atomic_t g_stop = 0;
+static std::atomic_flag g_stop = ATOMIC_FLAG_INIT;
 
-static void handle_signal(int /*signal*/) { g_stop = 1; }
+static void handle_signal(int /*signal*/) { g_stop.test_and_set(std::memory_order_relaxed); }
 
 int main(int argc, char *argv[]) {
   auto options = ffsync::parse_cli(argc, argv);
@@ -70,7 +70,7 @@ int main(int argc, char *argv[]) {
   std::atomic<bool> watcher_done = false;
   std::thread watcher([&] {
     while (!watcher_done.load()) {
-      if (g_stop != 0) {
+      if (g_stop.test(std::memory_order_relaxed)) {
         server.shutdown();
         return;
       }

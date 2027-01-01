@@ -19,6 +19,7 @@
 #include "auth.hpp"
 #include "errors.hpp"
 #include "fxa.hpp"
+#include "hawk.hpp"
 #include "http.hpp"
 #include "settings.hpp"
 #include "storage_db.hpp"
@@ -91,6 +92,7 @@ private:
   std::shared_ptr<Authenticator> m_authenticator;
   std::shared_ptr<FxaService> m_fxa;
   std::shared_ptr<LoginThrottle> m_login_throttle;
+  hawk::NonceCache m_nonce_cache;
 };
 
 } // namespace ffsync

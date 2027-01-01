@@ -40,6 +40,11 @@ std::expected<void, std::string> daemonize() {
     std::_Exit(EXIT_SUCCESS);
   }
 
+  // Do not keep the invoking directory pinned or inherit relative paths.
+  if (::chdir("/") < 0) {
+    return std::unexpected(errno_message("chdir"));
+  }
+
   const int null_fd = ::open("/dev/null", O_RDWR);
   if (null_fd < 0) {
     return std::unexpected(errno_message("open /dev/null"));

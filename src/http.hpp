@@ -22,6 +22,9 @@ enum class Method { Get, Post, Put, Delete, Other };
 
 [[nodiscard]] Method method_from_string(std::string_view text);
 [[nodiscard]] std::string_view status_reason(int status);
+// Validation for CGI/FastCGI supplied server identity values.
+[[nodiscard]] bool is_valid_server_scheme(std::string_view scheme);
+[[nodiscard]] bool is_valid_server_name(std::string_view name);
 
 struct Request {
   Method method = Method::Other;
@@ -44,7 +47,7 @@ struct Request {
   [[nodiscard]] std::optional<std::string> header(std::string_view name) const;
   [[nodiscard]] std::optional<std::string> query_param(std::string_view name) const;
   // Public origin derived from FastCGI SERVER_NAME/SERVER_PORT and the
-  // request scheme.
+  // request scheme. Invalid values are replaced with safe defaults.
   [[nodiscard]] std::string base_url() const;
 };
 

@@ -28,7 +28,7 @@ static constexpr std::uint32_t kMaxTtl = 999999999;
 static constexpr std::size_t kMaxIdLength = 64;
 static constexpr std::size_t kMaxCollectionLength = 32;
 static constexpr std::size_t kMaxIdsPerRequest = 100;
-static constexpr std::int64_t kHawkLeewaySeconds = 52LL * 7 * 24 * 60 * 60;
+static constexpr std::int64_t kHawkLeewaySeconds = 60;
 
 static std::int64_t now_seconds() {
   return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -123,18 +123,17 @@ static std::expected<http::Response, ApiError> db_error(const DbError &error) {
 // Query and body parsing
 // ---------------------------------------------------------------------------
 
-static std::expected<std::optional<std::uint32_t>, ApiError> parse_optional_uint32(const http::Request &request,
-                                                                                   std::string_view name) {
-  const auto value = request.query_param(name);
+static std::expected<std::optional<std::int64_t>, ApiError> parse_optional_limit(const http::Request &request) {
+  const auto value = request.query_param("limit");
   if (!value.has_value()) {
-    return std::optional<std::uint32_t>{};
+    return std::optional<std::int64_t>{};
   }
-  std::uint32_t parsed = 0;
+  std::int64_t parsed = 0;
   const auto result = std::from_chars(value->data(), value->data() + value->size(), parsed);
-  if (result.ec != std::errc{} || result.ptr != value->data() + value->size()) {
-    return std::unexpected(ApiError::validation("Invalid " + std::string(name)));
+  if (result.ec != std::errc{} || result.ptr != value->data() + value->size() || parsed < -1) {
+    return std::unexpected(ApiError::validation("Invalid limit"));
   }
-  return std::optional<std::uint32_t>(parsed);
+  return std::optional<std::int64_t>(parsed);
 }
 
 static std::expected<Sorting, ApiError> parse_sort(const http::Request &request) {
@@ -220,7 +219,7 @@ static std::expected<GetBsosParams, ApiError> parse_get_params(const http::Reque
   }
   params.sort = *sort;
 
-  auto limit = parse_optional_uint32(request, "limit");
+  auto limit = parse_optional_limit(request);
   if (!limit.has_value()) {
     return std::unexpected(limit.error());
   }
@@ -562,7 +561,7 @@ std::expected<UserIdentity, ApiError> Application::authenticate(const http::Requ
       resource += "?" + request.query;
     }
     auto payload = hawk::authenticate(*header, request.method_text, host_without_port(*host_header), *port, resource,
-                                      m_settings.master_secret, now_seconds(), kHawkLeewaySeconds);
+                                      m_settings.master_secret, now_seconds(), kHawkLeewaySeconds, &m_nonce_cache);
     if (!payload.has_value()) {
       return std::unexpected(payload.error());
     }
@@ -888,7 +887,13 @@ http::Response Application::delete_all(const http::Request &request, std::uint64
                     if (!deleted.has_value()) {
                       return db_error(deleted.error());
                     }
-                    return http::Response::json(200, nullptr);
+                    auto modified = session.get_storage_timestamp(user_id);
+                    if (!modified.has_value()) {
+                      return db_error(modified.error());
+                    }
+                    auto response = http::Response::json(200, nullptr);
+                    response.set_header("X-Last-Modified", modified->as_header());
+                    return response;
                   });
 }
 
@@ -1192,9 +1197,7 @@ http::Response Application::delete_collection(const http::Request &request, std:
         }
 
         auto response = http::Response::json(200, timestamp_json(*result));
-        if (delete_bsos) {
-          response.set_header("X-Last-Modified", result->as_header());
-        }
+        response.set_header("X-Last-Modified", result->as_header());
         return response;
       });
 }
@@ -1261,7 +1264,9 @@ http::Response Application::delete_bso(const http::Request &request, std::uint64
                     if (!modified.has_value()) {
                       return db_error(modified.error());
                     }
-                    return http::Response::json(200, nlohmann::json{{"modified", timestamp_json(*modified)}});
+                    auto response = http::Response::json(200, nlohmann::json{{"modified", timestamp_json(*modified)}});
+                    response.set_header("X-Last-Modified", modified->as_header());
+                    return response;
                   });
 }
 

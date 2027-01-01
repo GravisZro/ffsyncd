@@ -247,6 +247,12 @@ SYNC_TEST(handlers, pagination_returns_next_offset) {
   CHECK_EQ(second.status, 200);
   CHECK_EQ(body_json(second).size(), std::size_t{1});
   CHECK(!response_header(second, "X-Weave-Next-Offset").has_value());
+
+  auto unlimited =
+      fixture.app->handle(fixture.request(kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks", "limit=-1"));
+  CHECK_EQ(unlimited.status, 200);
+  CHECK_EQ(body_json(unlimited).size(), std::size_t{3});
+  CHECK(!response_header(unlimited, "X-Weave-Next-Offset").has_value());
 }
 
 SYNC_TEST(handlers, delete_bso_collection_and_storage) {
@@ -260,6 +266,9 @@ SYNC_TEST(handlers, delete_bso_collection_and_storage) {
   auto deleted = fixture.app->handle(fixture.request(kAliceUid, http::Method::Delete, "/1.5/1000/storage/bookmarks/a"));
   CHECK_EQ(deleted.status, 200);
   CHECK(body_json(deleted)["modified"].is_number());
+  const auto deleted_modified = response_header(deleted, "X-Last-Modified");
+  CHECK(deleted_modified.has_value());
+  CHECK_EQ(std::stod(*deleted_modified), body_json(deleted)["modified"].get<double>());
 
   auto remaining = fixture.app->handle(fixture.request(kAliceUid, http::Method::Get, "/1.5/1000/storage/bookmarks"));
   CHECK_EQ(body_json(remaining).size(), std::size_t{1});

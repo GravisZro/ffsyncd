@@ -220,6 +220,19 @@ SYNC_TEST(fastcgi, to_http_request_synthesises_host) {
   CHECK_EQ(request.base_url(), "https://sync.example.com");
 }
 
+SYNC_TEST(fastcgi, to_http_request_synthesises_non_default_port_for_scheme) {
+  fastcgi::CgiRequest cgi;
+  cgi.params = {
+      {"REQUEST_METHOD", "GET"},
+      {"SERVER_NAME", "sync.example.com"},
+      {"SERVER_PORT", "443"},
+      {"REQUEST_SCHEME", "http"},
+  };
+  const http::Request request = fastcgi::to_http_request(cgi);
+  CHECK_EQ(*request.header("host"), "sync.example.com:443");
+  CHECK_EQ(request.base_url(), "http://sync.example.com:443");
+}
+
 SYNC_TEST(fastcgi, cgi_response_encoding) {
   auto response = http::Response::json(200, nlohmann::json{{"ok", true}});
   response.set_header("X-Test", "yes");

@@ -89,3 +89,22 @@ SYNC_TEST(hawk, wrong_master_secret_is_rejected) {
                             52LL * 7 * 24 * 3600)
              .has_value());
 }
+
+SYNC_TEST(hawk, replay_and_stale_timestamps_are_rejected) {
+  const std::string master = "secret0";
+  auto token = hawk::make_token(plaintext(), master);
+  CHECK(token.has_value());
+  const auto header =
+      make_header(token->id, token->derived_secret, "GET", "sync.example.com", 443, "/1.5/1000/storage/x");
+
+  hawk::NonceCache cache;
+  CHECK(hawk::authenticate(header, "GET", "sync.example.com", 443, "/1.5/1000/storage/x", master, kNow, 60, &cache)
+            .has_value());
+  CHECK(!hawk::authenticate(header, "GET", "sync.example.com", 443, "/1.5/1000/storage/x", master, kNow, 60, &cache)
+             .has_value());
+
+  hawk::NonceCache fresh;
+  CHECK(!hawk::authenticate(header, "GET", "sync.example.com", 443, "/1.5/1000/storage/x", master, kNow + 61, 60,
+                            &fresh)
+             .has_value());
+}

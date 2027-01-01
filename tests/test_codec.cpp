@@ -81,3 +81,9 @@ SYNC_TEST(codec, base64_rejects_malformed) {
   CHECK(!codec::base64_decode("Z!==").has_value());
   CHECK(!codec::base64_decode("Zm9v*==").has_value());
 }
+
+SYNC_TEST(codec, base64_rejects_noncanonical_trailing_bits) {
+  CHECK(codec::base64_decode("Zg==").has_value());
+  CHECK(!codec::base64_decode("Zh==").has_value());
+  CHECK(!codec::base64_decode("Zm9vYmF=").has_value());
+}

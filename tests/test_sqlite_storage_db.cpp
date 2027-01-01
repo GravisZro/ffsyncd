@@ -156,8 +156,7 @@ SYNC_TEST(sqlite_db, collection_counts_usage_and_ids) {
   CHECK_EQ(full->items.size(), std::size_t{3});
 }
 
-SYNC_TEST(sqlite_db, pagination_uses_next_offset) {
-  TempDb fixture;
+SYNC_TEST(sqlite_db, pagination_uses_next_offset) {  TempDb fixture;
   auto writer = fixture.db.open_session();
   begin_write(*writer);
   std::vector<PostBso> bsos{
@@ -186,6 +185,50 @@ SYNC_TEST(sqlite_db, pagination_uses_next_offset) {
   CHECK(!second->offset.has_value());
   CHECK(second->items[0] != first->items[0]);
   CHECK(second->items[0] != first->items[1]);
+}
+
+SYNC_TEST(sqlite_db, limit_minus_one_returns_all_records) {
+  TempDb fixture;
+  auto writer = fixture.db.open_session();
+  begin_write(*writer);
+  std::vector<PostBso> bsos{
+      PostBso{.id = "a", .payload = "a"},
+      PostBso{.id = "b", .payload = "b"},
+      PostBso{.id = "c", .payload = "c"},
+  };
+  CHECK(writer->post_bsos(1, "bookmarks", bsos).has_value());
+  CHECK(writer->commit().has_value());
+
+  auto reader = fixture.db.open_session();
+  begin_read(*reader);
+  GetBsosParams params{.user_id = 1, .collection = "bookmarks"};
+  params.limit = -1;
+  auto ids = reader->get_bso_ids(params);
+  CHECK(ids.has_value());
+  CHECK_EQ(ids->items.size(), std::size_t{3});
+  CHECK(!ids->offset.has_value());
+
+  params.full = true;
+  auto full = reader->get_bsos(params);
+  CHECK(full.has_value());
+  CHECK_EQ(full->items.size(), std::size_t{3});
+  CHECK(!full->offset.has_value());
+}
+
+SYNC_TEST(sqlite_db, commit_batch_requires_matching_collection) {
+  TempDb fixture;
+  auto writer = fixture.db.open_session();
+  begin_write(*writer);
+  CHECK(writer->put_bso(make_bso(1, "seed", "x")).has_value());
+
+  auto batch = writer->create_batch(1, "bookmarks", {});
+  CHECK(batch.has_value());
+
+  auto wrong = writer->commit_batch(1, "prefs", batch->id);
+  CHECK(!wrong.has_value());
+  auto right = writer->commit_batch(1, "bookmarks", batch->id);
+  CHECK(right.has_value());
+  CHECK(writer->commit().has_value());
 }
 
 SYNC_TEST(sqlite_db, sort_index_orders_by_sortindex) {

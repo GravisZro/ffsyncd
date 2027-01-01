@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -16,6 +17,7 @@
 namespace ffsync {
 
 static constexpr std::uint64_t kMaxFastcgiListenFd = 1000000;
+static constexpr std::size_t kMaxWorkerThreads = 256;
 
 static std::expected<std::uint64_t, std::string> parse_unsigned(std::string_view name, std::string_view text) {
   std::uint64_t value = 0;
@@ -69,6 +71,9 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     if (!parsed.has_value()) {
       return parsed.error();
     }
+    if (*parsed > kMaxWorkerThreads) {
+      return "invalid value for " + std::string(key) + ": " + std::string(value);
+    }
     settings.worker_threads = static_cast<std::size_t>(*parsed);
     return std::nullopt;
   }
@@ -88,13 +93,9 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     return std::nullopt;
   }
   if (key == "fastcgi_socket_mode") {
-    unsigned long mode = 0;
-    try {
-      mode = std::stoul(std::string(value), nullptr, 8);
-    } catch (const std::exception &) {
-      return "invalid value for " + std::string(key) + ": " + std::string(value);
-    }
-    if (mode > 0777) {
+    std::uint64_t mode = 0;
+    const auto result = std::from_chars(value.data(), value.data() + value.size(), mode, 8);
+    if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || mode > 0777) {
       return "invalid value for " + std::string(key) + ": " + std::string(value);
     }
     settings.fastcgi_socket_mode = static_cast<unsigned>(mode);
@@ -161,6 +162,9 @@ static std::optional<std::string> apply_config_value(Settings &settings, std::st
     auto parsed = parse_unsigned(key, value);
     if (!parsed.has_value()) {
       return parsed.error();
+    }
+    if (*parsed > std::numeric_limits<std::uint32_t>::max()) {
+      return "invalid value for " + std::string(key) + ": " + std::string(value);
     }
     field = static_cast<std::uint32_t>(*parsed);
     return std::nullopt;

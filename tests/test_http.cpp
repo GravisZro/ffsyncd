@@ -55,3 +55,25 @@ SYNC_TEST(http, response_headers_are_case_insensitive) {
   CHECK_EQ(response.headers.size(), std::size_t{1});
   CHECK_EQ(response.headers.front().second, "text/plain");
 }
+
+SYNC_TEST(http, duplicate_headers_are_rejected_when_ambiguous) {
+  http::Request request;
+  request.headers = {{"authorization", "Basic one"}, {"authorization", "Basic two"}};
+  CHECK(!request.header("authorization").has_value());
+
+  request.headers = {{"x-repeat", "same"}, {"X-Repeat", "same"}};
+  CHECK_EQ(*request.header("x-repeat"), "same");
+}
+
+SYNC_TEST(http, base_url_ignores_invalid_server_values) {
+  http::Request request;
+  request.scheme = "ftp";
+  request.server_name = "example.com\" evil";
+  request.server_port = 1234;
+  CHECK_EQ(request.base_url(), "http://localhost:1234");
+
+  request.scheme = "https";
+  request.server_name = "sync.example.com";
+  request.server_port = 443;
+  CHECK_EQ(request.base_url(), "https://sync.example.com");
+}

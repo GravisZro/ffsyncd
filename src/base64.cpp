@@ -113,6 +113,13 @@ std::optional<Bytes> base64_decode(std::string_view text) {
     }
   }
 
+  // Unused trailing bits must be zero. Allowing them lets multiple spellings
+  // decode to the same bytes, which matters because HAWK derives keys from the
+  // raw token id.
+  if (bits > 0 && (buffer & ((1U << static_cast<unsigned>(bits)) - 1U)) != 0) {
+    return std::nullopt;
+  }
+
   return out;
 }
 

@@ -468,3 +468,72 @@ SYNC_TEST(fxa, cli_login_issues_storage_keys) {
   CHECK_EQ(issued->status, 200);
   CHECK_EQ(nlohmann::json::parse(issued->body)["uid"], 1000);
 }
+
+SYNC_TEST(fxa, login_requires_s256_pkce_challenge) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const std::string challenge = codec::base64url_encode_nopad(crypto::sha256(verifier));
+  const std::string form = "username=alice&password=hunter2&client_id=5882386c6d801776"
+                           "&scope=https%3A%2F%2Fidentity.mozilla.com%2Fapps%2Foldsync&state=state123"
+                           "&code_challenge=" +
+                           challenge;
+
+  auto missing_method =
+      fixture.service->handle(request(http::Method::Post, "/fxa/login", form), {"fxa", "login"});
+  CHECK(missing_method.has_value());
+  CHECK_EQ(missing_method->status, 400);
+
+  auto plain = fixture.service->handle(
+      request(http::Method::Post, "/fxa/login", form + "&code_challenge_method=plain"), {"fxa", "login"});
+  CHECK(plain.has_value());
+  CHECK_EQ(plain->status, 400);
+
+  auto missing_challenge = fixture.service->handle(
+      request(http::Method::Post, "/fxa/login",
+              "username=alice&password=hunter2&client_id=5882386c6d801776&code_challenge_method=S256"),
+      {"fxa", "login"});
+  CHECK(missing_challenge.has_value());
+  CHECK_EQ(missing_challenge->status, 400);
+}
+
+SYNC_TEST(fxa, refresh_token_is_client_bound_and_revocable) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto login_body = nlohmann::json::parse(login(fixture, verifier));
+  CHECK_EQ(login_body["code"].get<std::string>().empty(), false);
+
+  auto token = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                               nlohmann::json{{"grant_type", "authorization_code"},
+                                                              {"code", login_body["code"]},
+                                                              {"client_id", "5882386c6d801776"},
+                                                              {"code_verifier", verifier}}
+                                                   .dump()),
+                                       {"v1", "oauth", "token"});
+  CHECK(token.has_value());
+  CHECK_EQ(token->status, 200);
+  const std::string refresh = nlohmann::json::parse(token->body)["refresh_token"];
+
+  auto wrong_client = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                                      nlohmann::json{{"grant_type", "refresh_token"},
+                                                                     {"refresh_token", refresh},
+                                                                     {"client_id", "not-firefox"}}
+                                                          .dump()),
+                                              {"v1", "oauth", "token"});
+  CHECK(wrong_client.has_value());
+  CHECK_EQ(wrong_client->status, 400);
+
+  auto destroy_request = request(http::Method::Post, "/v1/session/destroy");
+  destroy_request.headers.emplace_back("authorization", "Bearer " + refresh);
+  auto destroyed = fixture.service->handle(destroy_request, {"v1", "session", "destroy"});
+  CHECK(destroyed.has_value());
+  CHECK_EQ(destroyed->status, 200);
+
+  auto revoked = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                                 nlohmann::json{{"grant_type", "refresh_token"},
+                                                                {"refresh_token", refresh},
+                                                                {"client_id", "5882386c6d801776"}}
+                                                     .dump()),
+                                         {"v1", "oauth", "token"});
+  CHECK(revoked.has_value());
+  CHECK_EQ(revoked->status, 400);
+}
