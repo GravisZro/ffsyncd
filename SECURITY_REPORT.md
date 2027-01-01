@@ -3,7 +3,7 @@
 **Scope:** authentication and authorization design, the Firefox login flow, storage
 access control, cryptographic construction, transport/process hardening, deployment
 requirements, intentional non-goals, and security mechanisms added during the review
-cycle. Current as of v0.2.0.
+cycle. Current as of v0.2.0 plus refresh-token rotation.
 
 **Related documents:** `README.md` (usage and configuration), `SERVER_CONFIG.md`
 (web server and TLS setup), `CLIENT_CONFIG.md` (Firefox setup), `BUG_REPORT.md`
@@ -39,8 +39,8 @@ The security model is deliberately small and boundaries are explicit:
    tokenlib/HAWK tokens.
 4. **The server implements the minimum feature set Firefox Desktop needs to sign
    in and sync.** Features such as 2FA/MFA, remote authentication, account
-   recovery, pairing, push/device commands, and refresh-token rotation are
-   intentionally absent (see §11).
+   recovery, pairing, and push/device commands are intentionally absent (see
+   §11).
 
 The code has been through two review passes; every finding was fixed and covered
 by regression tests (see §14 and `BUG_REPORT.md`).
@@ -283,14 +283,26 @@ part of this path. The password copy and JSON password member are wiped after us
   scope, and session id.
 * Refresh tokens: `kind = 'refresh'`, lifetime **30 days**, used by
   `fxa-client` as a bearer credential for `fxa-credentials`/device endpoints.
-* Refresh tokens are **not rotated** (documented limitation). They can be revoked
-  individually via `/v1/oauth/destroy`/`/v1/destroy` (by presenting the token),
-  or together with their session via `/v1/session/destroy`.
+* Refresh tokens are **single-use and rotated on every refresh**:
+  * Each `refresh_token` grant invalidates the presented token (`rotated_at` is
+    set and the row is kept as a tombstone), inserts a new refresh token with a
+    fresh 30-day expiry in the same transaction, and returns it alongside a new
+    access token. Tokens are linked by a `family_id` (inherited across
+    rotations) and a `session_id`.
+  * Presenting an already-rotated refresh token is treated as reuse: the whole
+    token family (and session tokens/devices/session row when a session id is
+    present) is revoked and `400 Invalid refresh token` is returned. Rotated
+    tokens are also rejected when used as a Bearer session credential.
+  * A wrong `client_id` is rejected before rotation; an expired token is
+    rejected without rotation. Expired tombstones are removed by the periodic
+    purge. There is no reuse grace window (see residual risks).
 * Token exchange grants:
   * `authorization_code`: validates code, client id, PKCE, expiry, single use; issues
-    access + refresh tokens and optional `keys_jwe`.
-  * `refresh_token`: requires matching client id; issues a new access token with
-    the stored scope and session id; returns `token_type: "bearer"`.
+    access + refresh tokens (sharing a `family_id`) and optional `keys_jwe`.
+  * `refresh_token`: requires matching client id and an unrotated, unexpired
+    refresh token; rotates it and issues new access + refresh tokens with the
+    stored scope and session id; returns `token_type: "bearer"` and the new
+    `refresh_token`.
   * `fxa-credentials`: requires a valid session bearer (session token or refresh
     token); requires the requested scope to be exactly the oldsync scope; issues
     an access token for that scope and session id.
@@ -711,6 +723,9 @@ added during the two review passes (commits `dfc5da0`, `92e80b5`; details in
 * Mandatory PKCE S256 (43-char challenge check, verifier digest comparison).
 * Single-use, transactional authorization codes; atomic code-consumed + token
   issuance *(review)*.
+* Single-use refresh tokens with rotation and family/session revocation on reuse
+  (post-v0.2.0); tokens are linked by `family_id` and retain a tombstone of the
+  rotated hash for replay detection.
 * Client-id binding for codes and refresh tokens; login validates `client_id`
   against the configured `fxa_client_id` and validates `redirect_uri` syntax
   *(review)*.
@@ -796,12 +811,12 @@ deliberately minimal:
   integration; device listing/registration is metadata-only and `isCurrentDevice`
   is always false; no device destroy endpoint (devices are removed with their
   session on `/v1/session/destroy`).
-* **No OAuth refresh-token rotation** (issued tokens are valid until expiry or
-  explicit destruction); **no OAuth consent UI**, **no dynamic client
-  registration**, **no confidential-client secrets**, **no authorization,
-  introspection, JWKS, or OpenID discovery endpoints** (only the FxA-specific
-  `/.well-known/fxa-client-configuration` document is advertised), and no full
-  account-settings surface.
+* **No refresh-token reuse grace window** (rotation is strict: reuse of a
+  rotated token immediately revokes the family and session); **no OAuth consent
+  UI**, **no dynamic client registration**, **no confidential-client secrets**,
+  **no authorization, introspection, JWKS, or OpenID discovery endpoints** (only
+  the FxA-specific `/.well-known/fxa-client-configuration` document is
+  advertised), and no full account-settings surface.
 * **No TLS in `ffsyncd`** and **no TCP/network listener**; TLS termination and
   HTTPS enforcement are delegated to the reverse proxy. Plain HTTP is only for
   local testing (`identity.fxaccounts.allowHttp`).
@@ -851,18 +866,24 @@ deliberately minimal:
   forwards a client-controlled address or all clients appear as the proxy IP,
   throttle granularity is weakened (shared bucket). Configure the web server to
   supply the real client address (see `SERVER_CONFIG.md`).
-* **Bearer tokens are replayable until expiry** (access 6 h, refresh 30 days,
-  HAWK tickets `token_duration`): they are returned over TLS and must not be
-  logged by proxies; TLS and host security protect them. `/v1/destroy` and
-  `/v1/oauth/destroy` are possession-based revocation (no client authentication).
+* **Bearer tokens are replayable until expiry** (access 6 h, current refresh
+  token up to 30 days, HAWK tickets `token_duration`): they are returned over TLS
+  and must not be logged by proxies; TLS and host security protect them.
+  Refresh tokens rotate on every use and reuse revokes the family/session.
+  `/v1/destroy` and `/v1/oauth/destroy` are possession-based revocation (no
+  client authentication).
 * **`/fxa/cli-login` issues tokens with password only** (no PKCE) and is exposed
   on the same route as the web login; it is intended for CLI clients. If not
   needed, block it at the reverse proxy.
 * **Account existence oracle**: `/v1/account/status` returns whether a uid exists
   (uid is SHA-256 of the username prefix, not secret). Intentional for FxA
   compatibility.
-* **Refresh tokens are not rotated**; a stolen refresh token stays valid for 30
-  days unless destroyed. There is no rotation/reuse detection.
+* **Refresh rotation is strict (no reuse grace window)**: a lost token-endpoint
+  response, a crash before the client persists the new `refresh_token`, or two
+  concurrent refreshes with the same token will be treated as reuse and revoke
+  the family/session, requiring a fresh login. Clients must store the rotated
+  `refresh_token` returned by `/v1/oauth/token`; a client that ignores it will
+  fail its next refresh and be forced to sign in again.
 * **No HAWK ticket revocation** after issuance; expiry (`token_duration`) is the
   bound. Keep `token_duration` reasonable (default 3600 s).
 * **`enforce_quota`/`enable_quota` default off**; enable and set limits for
@@ -889,7 +910,8 @@ deliberately minimal:
   codes, wrong client/verifier/redirect/client-id rejection, scoped-key JWE
   round-trip and tamper rejection, HAWK signature/expiry/replay/payload-hash
   verification, nonce-cache behavior, login throttling/cooldown/bounds, session
-  expiry and revocation, device ownership, token-server scope checks, key-id
+  expiry and revocation, refresh-token rotation and reuse detection, device
+  ownership, token-server scope checks, key-id
   consistency, base64/hex strictness, JSON/type/range validation, batch limits
   and merge semantics, deletion/cleanup, FastCGI framing/limits, socket role and
   unknown-role handling, settings validation, and format/header parsing.
@@ -916,6 +938,6 @@ deliberately minimal:
   fortified packaging permissions.
 * **Explicitly absent**: 2FA/MFA, remote/federated auth, registration/password
   management/account deletion, pairing/push/device commands, consent/dynamic
-  clients/JWKS/introspection/authorization endpoints, refresh rotation, TLS, TCP
-  listener, cookies, environment config, at-rest encryption, CSP headers,
-  HAWK-ticket revocation, audit logging.
+  clients/JWKS/introspection/authorization endpoints, TLS, TCP listener,
+  cookies, environment config, at-rest encryption, CSP headers, HAWK-ticket
+  revocation, audit logging.

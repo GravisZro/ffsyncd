@@ -888,3 +888,147 @@ SYNC_TEST(fxa, fxa_credentials_requires_oldsync_scope) {
   CHECK(accepted.has_value());
   CHECK_EQ(accepted->status, 200);
 }
+
+SYNC_TEST(fxa, refresh_token_rotation_sequence_and_client_binding) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto login_body = nlohmann::json::parse(login(fixture, verifier));
+
+  auto token = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                               nlohmann::json{{"grant_type", "authorization_code"},
+                                                              {"code", login_body["code"]},
+                                                              {"client_id", "5882386c6d801776"},
+                                                              {"code_verifier", verifier}}
+                                                   .dump()),
+                                       {"v1", "oauth", "token"});
+  CHECK(token.has_value());
+  CHECK_EQ(token->status, 200);
+  const auto token_body = nlohmann::json::parse(token->body);
+  const std::string refresh1 = token_body["refresh_token"];
+
+  const auto refresh_request = [&fixture](const std::string &refresh_token, const std::string &client) {
+    return fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                           nlohmann::json{{"grant_type", "refresh_token"},
+                                                          {"refresh_token", refresh_token},
+                                                          {"client_id", client}}
+                                               .dump()),
+                                   {"v1", "oauth", "token"});
+  };
+
+  // A wrong client id must not rotate the token.
+  auto wrong_client = refresh_request(refresh1, "not-firefox");
+  CHECK(wrong_client.has_value());
+  CHECK_EQ(wrong_client->status, 400);
+
+  auto first = refresh_request(refresh1, "5882386c6d801776");
+  CHECK(first.has_value());
+  CHECK_EQ(first->status, 200);
+  const auto first_body = nlohmann::json::parse(first->body);
+  CHECK(first_body.contains("refresh_token"));
+  const std::string refresh2 = first_body["refresh_token"];
+  CHECK(refresh2 != refresh1);
+  const std::string access2 = first_body["access_token"];
+
+  // The new access token works.
+  auto profile_request = request(http::Method::Get, "/v1/profile");
+  profile_request.headers.emplace_back("authorization", "Bearer " + access2);
+  auto profile = fixture.service->handle(profile_request, {"v1", "profile"});
+  CHECK(profile.has_value());
+  CHECK_EQ(profile->status, 200);
+
+  // The rotated token can no longer authenticate session endpoints, while the
+  // new one can.
+  auto old_session = request(http::Method::Get, "/v1/account/devices");
+  old_session.headers.emplace_back("authorization", "Bearer " + refresh1);
+  auto old_session_response = fixture.service->handle(old_session, {"v1", "account", "devices"});
+  CHECK(old_session_response.has_value());
+  CHECK_EQ(old_session_response->status, 401);
+
+  auto new_session = request(http::Method::Get, "/v1/account/devices");
+  new_session.headers.emplace_back("authorization", "Bearer " + refresh2);
+  auto new_session_response = fixture.service->handle(new_session, {"v1", "account", "devices"});
+  CHECK(new_session_response.has_value());
+  CHECK_EQ(new_session_response->status, 200);
+
+  // A second rotation works and supersedes refresh2.
+  auto second = refresh_request(refresh2, "5882386c6d801776");
+  CHECK(second.has_value());
+  CHECK_EQ(second->status, 200);
+  const std::string refresh3 = nlohmann::json::parse(second->body)["refresh_token"];
+  CHECK(refresh3 != refresh2);
+
+  // Reusing refresh1 is detected; it revokes the whole family, including refresh3.
+  auto replay = refresh_request(refresh1, "5882386c6d801776");
+  CHECK(replay.has_value());
+  CHECK_EQ(replay->status, 400);
+
+  auto after_replay = refresh_request(refresh3, "5882386c6d801776");
+  CHECK(after_replay.has_value());
+  CHECK_EQ(after_replay->status, 400);
+}
+
+SYNC_TEST(fxa, refresh_token_reuse_revokes_tokens_and_session) {
+  Fixture fixture;
+  const std::string verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+  const auto login_body = nlohmann::json::parse(login(fixture, verifier));
+
+  auto token = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                               nlohmann::json{{"grant_type", "authorization_code"},
+                                                              {"code", login_body["code"]},
+                                                              {"client_id", "5882386c6d801776"},
+                                                              {"code_verifier", verifier}}
+                                                   .dump()),
+                                       {"v1", "oauth", "token"});
+  CHECK(token.has_value());
+  CHECK_EQ(token->status, 200);
+  const auto token_body = nlohmann::json::parse(token->body);
+  const std::string access1 = token_body["access_token"];
+  const std::string refresh1 = token_body["refresh_token"];
+
+  auto refreshed = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                                   nlohmann::json{{"grant_type", "refresh_token"},
+                                                                  {"refresh_token", refresh1},
+                                                                  {"client_id", "5882386c6d801776"}}
+                                                       .dump()),
+                                           {"v1", "oauth", "token"});
+  CHECK(refreshed.has_value());
+  CHECK_EQ(refreshed->status, 200);
+  const auto refreshed_body = nlohmann::json::parse(refreshed->body);
+  const std::string access2 = refreshed_body["access_token"];
+  const std::string refresh2 = refreshed_body["refresh_token"];
+
+  // Replay the rotated token.
+  auto replay = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                                nlohmann::json{{"grant_type", "refresh_token"},
+                                                               {"refresh_token", refresh1},
+                                                               {"client_id", "5882386c6d801776"}}
+                                                    .dump()),
+                                        {"v1", "oauth", "token"});
+  CHECK(replay.has_value());
+  CHECK_EQ(replay->status, 400);
+
+  // Every token from the family and the sign-in session is now invalid.
+  auto refresh2_response = fixture.service->handle(request(http::Method::Post, "/v1/oauth/token",
+                                                           nlohmann::json{{"grant_type", "refresh_token"},
+                                                                          {"refresh_token", refresh2},
+                                                                          {"client_id", "5882386c6d801776"}}
+                                                               .dump()),
+                                                   {"v1", "oauth", "token"});
+  CHECK(refresh2_response.has_value());
+  CHECK_EQ(refresh2_response->status, 400);
+
+  for (const auto &access : {access1, access2}) {
+    auto profile_request = request(http::Method::Get, "/v1/profile");
+    profile_request.headers.emplace_back("authorization", "Bearer " + access);
+    auto profile = fixture.service->handle(profile_request, {"v1", "profile"});
+    CHECK(profile.has_value());
+    CHECK_EQ(profile->status, 401);
+  }
+
+  const std::string session = session_id(login_body["session_token"]);
+  auto status_request = request(http::Method::Get, "/v1/session/status");
+  status_request.headers.emplace_back("authorization", "Bearer fxs_" + session);
+  auto status = fixture.service->handle(status_request, {"v1", "session", "status"});
+  CHECK(status.has_value());
+  CHECK_EQ(status->status, 401);
+}

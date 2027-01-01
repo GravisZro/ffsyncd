@@ -297,7 +297,11 @@ timeout are enabled; schemas are created at startup.
   failures, the IP enters an exponential cooldown starting at 30 seconds and
   capped at one hour. A successful login clears the cooldown.
 - OAuth codes are single-use and expire after ten minutes; PKCE S256 is
-  enforced. Access tokens are stored as SHA-256 hashes.
+  enforced. Access and refresh tokens are stored as SHA-256 hashes.
+- Refresh tokens are single-use and rotated on every refresh; the old token is
+  rejected, and reuse of a rotated token revokes the token family and sign-in
+  session. Clients must store the new `refresh_token` returned by the token
+  endpoint.
 - Scoped keys are generated per account and delivered only as JWE encrypted to
   Firefox's ephemeral `keys_jwk`.
 - `master_secret` must be stable: changing it invalidates all issued HAWK
@@ -314,4 +318,5 @@ sync. It does not implement pairing, password change, account deletion,
 email verification, device commands/push, or the full account settings
 surface. Device listing/registration responses are compatible with
 `fxa-client` but do not track commands or push subscriptions. Android and iOS
-are untested. Refresh tokens are issued but not rotated.
+are untested. Refresh tokens are rotated on use; clients that do not persist the
+rotated token will need to sign in again.

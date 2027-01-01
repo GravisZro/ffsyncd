@@ -391,7 +391,9 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
     kind       TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
-    session_id TEXT NOT NULL DEFAULT ''
+    session_id TEXT NOT NULL DEFAULT '',
+    rotated_at INTEGER NOT NULL DEFAULT 0,
+    family_id  TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS devices (
     id         TEXT PRIMARY KEY,
@@ -570,10 +572,12 @@ std::expected<void, DbError> FxaService::initialize() {
     FxaConnection connection = open_connection(m_path, true);
     exec(connection.db, "PRAGMA journal_mode = WAL");
     exec(connection.db, kSchema);
-    // Existing databases predate the session linkage columns.
+    // Existing databases predate the session linkage and rotation columns.
     ensure_column(connection.db, "oauth_codes", "session_id", "TEXT NOT NULL DEFAULT ''");
     ensure_column(connection.db, "oauth_tokens", "session_id", "TEXT NOT NULL DEFAULT ''");
     ensure_column(connection.db, "devices", "session_id", "TEXT NOT NULL DEFAULT ''");
+    ensure_column(connection.db, "oauth_tokens", "rotated_at", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column(connection.db, "oauth_tokens", "family_id", "TEXT NOT NULL DEFAULT ''");
     return {};
   });
 }
@@ -748,7 +752,7 @@ FxaService::authenticate_session(const http::Request &request) {
     FxaConnection connection = open_connection(m_path, true);
     const std::string hash = token_hash(bearer);
     FxaStatement select(connection.db, "SELECT uid, session_id FROM oauth_tokens WHERE token_hash = ? "
-                                       "AND kind = 'refresh' AND expires_at > ?");
+                                       "AND kind = 'refresh' AND expires_at > ? AND rotated_at = 0");
     select.bind_text(1, hash);
     select.bind_int(2, now_seconds());
     if (!select.next()) {
@@ -864,8 +868,9 @@ std::expected<std::string, DbError> FxaService::issue_refresh_token(std::string_
   return guard([&]() -> std::expected<std::string, DbError> {
     FxaConnection connection = open_connection(m_path, true);
     const std::string token = random_token();
-    FxaStatement insert(connection.db, "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, "
-                                       "created_at, expires_at, session_id) VALUES(?, ?, ?, ?, 'refresh', ?, ?, ?)");
+    FxaStatement insert(connection.db,
+                        "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, created_at, "
+                        "expires_at, session_id, family_id) VALUES(?, ?, ?, ?, 'refresh', ?, ?, ?, ?)");
     insert.bind_text(1, token_hash(token));
     insert.bind_text(2, uid);
     insert.bind_text(3, client_id);
@@ -873,6 +878,7 @@ std::expected<std::string, DbError> FxaService::issue_refresh_token(std::string_
     insert.bind_int(5, now_seconds());
     insert.bind_int(6, now_seconds() + kRefreshTokenLifetime);
     insert.bind_text(7, session_id);
+    insert.bind_text(8, random_hex(16));
     insert.execute();
     return token;
   });
@@ -1204,11 +1210,12 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
     // Issue the tokens in the same transaction as marking the code used, so a
     // failure never leaves the code consumed with no tokens.
     const std::int64_t now = now_seconds();
+    const std::string family_id = random_hex(16);
     const std::string access_token = random_token();
     const std::string refresh_token = random_token();
     FxaStatement access_insert(connection.db,
                                "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, created_at, "
-                               "expires_at, session_id) VALUES(?, ?, ?, ?, 'access', ?, ?, ?)");
+                               "expires_at, session_id, family_id) VALUES(?, ?, ?, ?, 'access', ?, ?, ?, ?)");
     access_insert.bind_text(1, token_hash(access_token));
     access_insert.bind_text(2, uid);
     access_insert.bind_text(3, client_id);
@@ -1216,11 +1223,12 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
     access_insert.bind_int(5, now);
     access_insert.bind_int(6, now + kAccessTokenLifetime);
     access_insert.bind_text(7, session_id);
+    access_insert.bind_text(8, family_id);
     access_insert.execute();
 
     FxaStatement refresh_insert(connection.db,
                                 "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, created_at, "
-                                "expires_at, session_id) VALUES(?, ?, ?, ?, 'refresh', ?, ?, ?)");
+                                "expires_at, session_id, family_id) VALUES(?, ?, ?, ?, 'refresh', ?, ?, ?, ?)");
     refresh_insert.bind_text(1, token_hash(refresh_token));
     refresh_insert.bind_text(2, uid);
     refresh_insert.bind_text(3, client_id);
@@ -1228,6 +1236,7 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
     refresh_insert.bind_int(5, now);
     refresh_insert.bind_int(6, now + kRefreshTokenLifetime);
     refresh_insert.bind_text(7, session_id);
+    refresh_insert.bind_text(8, family_id);
     refresh_insert.execute();
     transaction.commit();
 
@@ -1249,10 +1258,11 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
       return fxa_error(400, 108, "Missing parameters");
     }
     FxaConnection connection = open_connection(m_path, true);
-    FxaStatement select(connection.db, "SELECT uid, client_id, scope, session_id FROM oauth_tokens WHERE token_hash = ? "
-                                       "AND kind = 'refresh' AND expires_at > ?");
+    FxaTransaction transaction(connection.db);
+    FxaStatement select(connection.db,
+                        "SELECT uid, client_id, scope, session_id, expires_at, rotated_at, family_id "
+                        "FROM oauth_tokens WHERE token_hash = ? AND kind = 'refresh'");
     select.bind_text(1, token_hash(refresh));
-    select.bind_int(2, now_seconds());
     if (!select.next()) {
       return fxa_error(400, 108, "Invalid refresh token");
     }
@@ -1260,14 +1270,87 @@ std::optional<http::Response> FxaService::handle_token(const http::Request &requ
     const std::string stored_client = select.column_text(1);
     const std::string scope = select.column_text(2);
     const std::string session_id = select.column_text(3);
+    const std::int64_t expires_at = select.column_int64(4);
+    const std::int64_t rotated_at = select.column_int64(5);
+    const std::string family_id = select.column_text(6);
+    const std::int64_t now = now_seconds();
+    if (expires_at <= now) {
+      return fxa_error(400, 108, "Invalid refresh token");
+    }
     if (stored_client != client_id) {
       return fxa_error(400, 103, "Incorrect client id");
     }
-    auto access = issue_access_token(uid, stored_client, scope, session_id);
-    if (!access.has_value()) {
-      return fxa_error(500, 999, "Token creation failed");
+
+    if (rotated_at != 0) {
+      // A rotated refresh token was presented again. Treat it as token reuse
+      // and revoke the whole family / sign-in session.
+      if (!family_id.empty()) {
+        FxaStatement remove(connection.db, "DELETE FROM oauth_tokens WHERE family_id = ?");
+        remove.bind_text(1, family_id);
+        remove.execute();
+      }
+      if (!session_id.empty()) {
+        FxaStatement remove_tokens(connection.db, "DELETE FROM oauth_tokens WHERE session_id = ?");
+        remove_tokens.bind_text(1, session_id);
+        remove_tokens.execute();
+
+        FxaStatement remove_session(connection.db, "DELETE FROM sessions WHERE id = ?");
+        remove_session.bind_text(1, session_id);
+        remove_session.execute();
+
+        FxaStatement remove_devices(connection.db, "DELETE FROM devices WHERE session_id = ?");
+        remove_devices.bind_text(1, session_id);
+        remove_devices.execute();
+      }
+      transaction.commit();
+      return fxa_error(400, 108, "Invalid refresh token");
     }
-    return http::Response::json(200, nlohmann::json{{"access_token", *access},
+
+    // Rotate: invalidate the presented refresh token and issue a new one plus a
+    // new access token in the same transaction.
+    const std::string new_family = family_id.empty() ? random_hex(16) : family_id;
+    const std::string access_token = random_token();
+    const std::string refresh_token = random_token();
+    FxaStatement mark(connection.db,
+                      "UPDATE oauth_tokens SET rotated_at = ?, family_id = ? "
+                      "WHERE token_hash = ? AND kind = 'refresh' AND rotated_at = 0");
+    mark.bind_int(1, now);
+    mark.bind_text(2, new_family);
+    mark.bind_text(3, token_hash(refresh));
+    mark.execute();
+    if (sqlite3_changes(connection.db) != 1) {
+      return fxa_error(400, 108, "Invalid refresh token");
+    }
+
+    FxaStatement access_insert(connection.db,
+                               "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, created_at, "
+                               "expires_at, session_id, family_id) VALUES(?, ?, ?, ?, 'access', ?, ?, ?, ?)");
+    access_insert.bind_text(1, token_hash(access_token));
+    access_insert.bind_text(2, uid);
+    access_insert.bind_text(3, stored_client);
+    access_insert.bind_text(4, scope);
+    access_insert.bind_int(5, now);
+    access_insert.bind_int(6, now + kAccessTokenLifetime);
+    access_insert.bind_text(7, session_id);
+    access_insert.bind_text(8, new_family);
+    access_insert.execute();
+
+    FxaStatement refresh_insert(connection.db,
+                                "INSERT INTO oauth_tokens(token_hash, uid, client_id, scope, kind, created_at, "
+                                "expires_at, session_id, family_id) VALUES(?, ?, ?, ?, 'refresh', ?, ?, ?, ?)");
+    refresh_insert.bind_text(1, token_hash(refresh_token));
+    refresh_insert.bind_text(2, uid);
+    refresh_insert.bind_text(3, stored_client);
+    refresh_insert.bind_text(4, scope);
+    refresh_insert.bind_int(5, now);
+    refresh_insert.bind_int(6, now + kRefreshTokenLifetime);
+    refresh_insert.bind_text(7, session_id);
+    refresh_insert.bind_text(8, new_family);
+    refresh_insert.execute();
+    transaction.commit();
+
+    return http::Response::json(200, nlohmann::json{{"access_token", access_token},
+                                                    {"refresh_token", refresh_token},
                                                     {"scope", scope},
                                                     {"expires_in", kAccessTokenLifetime},
                                                     {"token_type", "bearer"}});
